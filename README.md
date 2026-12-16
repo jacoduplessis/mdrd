@@ -12,6 +12,8 @@ frameworks (SwiftUI, WebKit, Foundation). No dependencies, no network access.
   keeps its own scroll position.
 - Live reload when the file changes on disk (including editors' atomic saves).
 - Find (⌘F) and zoom (⌘+ / ⌘= / ⌘− / ⌘0).
+- **Quick Look preview** (space bar in Finder, column view, Spotlight): a
+  native, sandboxed preview with no web view and no network access.
 
 ## Build and install
 
@@ -21,8 +23,9 @@ Requires macOS 26.4+ and Xcode (for `swiftc`).
 git clone https://github.com/jacoduplessis/mdrd.git
 cd mdrd
 ./build.sh            # build build/Markdown Reader.app
-./build.sh test       # renderer/security tests + headless WebKit tests
-./build.sh install    # test, build, install to ~/Applications, make default for .md
+./build.sh test       # renderer/security, headless WebKit and Quick Look tests
+./build.sh install    # test, build, install to ~/Applications, make default for .md,
+                      # register the Quick Look preview
 ```
 
 The first `install` asks macOS to make the app the default for Markdown files;
@@ -30,28 +33,38 @@ macOS shows a prompt to confirm it. Later installs skip this if it is already
 the default. To do it by hand: select a `.md` file in Finder, press ⌘I, choose
 Markdown Reader under "Open with", then "Change All…".
 
+The Quick Look preview is registered by `install` and can be switched off in
+System Settings ▸ General ▸ Login Items & Extensions ▸ Quick Look.
+
 ## How it works
 
 ```
-.md ──▶ NSAttributedString(markdown:)  Foundation's parser (cmark-gfm)
-    ──▶ MarkdownRenderer               walks the block structure, writes escaped HTML
-    ──▶ WebPage / WebView              locked-down WebKit view
+App:         .md ──▶ NSAttributedString(markdown:)  Foundation's parser (cmark-gfm)
+                 ──▶ MarkdownRenderer               walks the block structure, writes escaped HTML
+                 ──▶ WebPage / WebView              locked-down WebKit view
+
+Quick Look:  .md ──▶ NSAttributedString(markdown:)  the same parser
+                 ──▶ AttributedRenderer             walks the same structure, builds styled text
+                 ──▶ NSTextView                     native text layout (TextKit 1)
 ```
 
 | File | Role |
 |---|---|
 | `Sources/App.swift` | `DocumentGroup(viewing:)`, menu commands |
 | `Sources/Preferences.swift` | Zoom, theme and font settings |
-| `Sources/MarkdownFile.swift` | Read-only document type, size limit, text decoding |
+| `Sources/MarkdownFile.swift` | Read-only document type |
+| `Sources/DocumentText.swift` | Reading files: size limit, non-blocking, text decoding (shared with Quick Look) |
 | `Sources/ReaderView.swift` | Window: outline sidebar, web view, toolbar |
 | `Sources/AppearancePanel.swift` | The Aa popover |
 | `Sources/ReaderModel.swift` | Web view configuration, rendering, navigation guard, link routing |
 | `Sources/MarkdownRenderer.swift` | Markdown → HTML, outline, source view, page template with CSP |
-| `Sources/ContentPolicy.swift` | Which links and images are allowed; the image handler |
+| `Sources/ContentPolicy.swift` | Which links and images are allowed (shared with Quick Look) |
+| `Sources/LocalImageHandler.swift` | Serves `mdrd-image:` requests to the web view |
 | `Sources/FileWatcher.swift` | Live reload (follows atomic saves) |
 | `Resources/reader.css` | Stylesheet and themes |
+| `QuickLook/` | Quick Look extension: native renderer, view controller, `Info.plist`, entitlements |
 | `Tools/` | Icon generator, default-app helper (used by `build.sh`) |
-| `Tests/` | Renderer/security tests, headless WebKit tests, fixtures (`hostile.md`, `showcase.md`) |
+| `Tests/` | Renderer/security, headless WebKit and Quick Look tests; fixtures (`hostile.md`, `showcase.md`) |
 
 ## Security model
 
@@ -91,6 +104,18 @@ The app is not App Sandboxed (so images next to a document just work); it is
 signed ad hoc with the hardened runtime. Foundation's Markdown parser runs in
 the app process.
 
+**Quick Look preview.** A preview renders as soon as a file is selected in
+Finder, so it is locked down further than the app:
+
+- It runs in its own **App Sandbox** process with read access only to the file
+  being previewed and **no network entitlement**: it cannot open connections.
+- It uses **no web engine**: the same parser output is laid out as native text.
+  No helper processes are started (about 26 MB in total).
+- **Nothing is clickable** (links are styled and show their destination as a
+  tooltip; open the file in the app to follow them) and **no image is loaded**
+  (placeholders only). Raw HTML is shown as text; the same few formatting tags
+  are allowed. The same 4 MB limit applies.
+
 ## Known limits
 
 - Footnotes are not rendered (Foundation's parser does not support them);
@@ -101,3 +126,5 @@ the app process.
 - Two identical adjacent images (`![a](x.png)![b](x.png)`) merge into one.
 - Only installed fonts are offered; Athelas, Iowan and Seravek appear once
   installed (they are optional macOS downloads, e.g. via Font Book).
+- The Quick Look preview follows light/dark mode but not the Aa settings, and
+  shows image placeholders instead of images.

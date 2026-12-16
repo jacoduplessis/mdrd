@@ -128,7 +128,7 @@ final class ReaderModel {
         log.debug("File changed on disk; reloading")
         schedule {
             // If the file is gone or unreadable, keep showing what we have.
-            guard let markdown = try? MarkdownFile.read(contentsOf: fileURL) else { return nil }
+            guard let markdown = try? DocumentText.read(contentsOf: fileURL) else { return nil }
             return RenderOutput.make(markdown, fileURL: fileURL)
         }
     }

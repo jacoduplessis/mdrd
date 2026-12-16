@@ -83,6 +83,12 @@ enum MarkdownRenderer {
     }
 }
 
+extension NSAttributedString.Key {
+    /// The link attribute Foundation's Markdown parser sets (AppKit's `.link`,
+    /// named here so this file needs only Foundation).
+    static let markdownLink = NSAttributedString.Key("NSLink")
+}
+
 enum HTML {
     static func escape(_ text: some StringProtocol) -> String {
         var result = ""
@@ -208,7 +214,7 @@ private struct HTMLWriter {
             let leaf = attributes[.presentationIntentAttributeName] as? __NSPresentationIntent
             let inline = InlinePresentationIntent(
                 rawValue: (attributes[.inlinePresentationIntent] as? NSNumber)?.uintValue ?? 0)
-            let link = attributes[.link] as? URL ?? (attributes[.link] as? String).flatMap { URL(string: $0) }
+            let link = attributes[.markdownLink] as? URL ?? (attributes[.markdownLink] as? String).flatMap { URL(string: $0) }
             let image = attributes[.imageURL] as? URL
 
             // Identities are unique per block, so an unchanged leaf identity

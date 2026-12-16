@@ -1,10 +1,10 @@
 #!/bin/bash
 # Builds Markdown Reader with swiftc. No Xcode project, no dependencies.
 #
-#   ./build.sh            build build/Markdown Reader.app
-#   ./build.sh test       run the renderer and security tests
-#   ./build.sh install    test, build, copy to ~/Applications and make it the
-#                         default app for .md files
+#   ./build.sh            build build/Markdown Reader.app (with its Quick Look extension)
+#   ./build.sh test       run the renderer, security, WebKit and Quick Look tests
+#   ./build.sh install    test, build, copy to ~/Applications, make it the default
+#                         app for .md files and enable its Quick Look preview
 #   ./build.sh clean      remove build/
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,12 +12,15 @@ cd "$(dirname "$0")"
 APP_NAME="Markdown Reader"
 EXECUTABLE="MarkdownReader"
 BUNDLE_ID="local.mdrd.MarkdownReader"
+QL_NAME="MarkdownQuickLook"
 MIN_MACOS="26.4"
 BUILD="build"
 APP="$BUILD/$APP_NAME.app"
 INSTALL_DIR="$HOME/Applications"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 SWIFTC=(xcrun swiftc -target "$(uname -m)-apple-macos$MIN_MACOS" -swift-version 6 -O)
+# Sources shared by the app and the Quick Look extension (Foundation/AppKit only).
+QL_SOURCES=(QuickLook/*.swift Sources/ContentPolicy.swift Sources/DocumentText.swift)
 
 step() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
@@ -50,9 +53,23 @@ build_app() {
     cp Info.plist "$APP/Contents/Info.plist"
     cp Resources/* "$APP/Contents/Resources/"
     cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/"
+    build_quicklook
     step "Signing (ad hoc, hardened runtime)"
     codesign --force --options runtime --sign - "$APP"
     echo "Built $APP"
+}
+
+# The Quick Look extension: a sandboxed .appex inside the app, signed first
+# with its own entitlements (App Sandbox, no network).
+build_quicklook() {
+    local appex="$APP/Contents/PlugIns/$QL_NAME.appex"
+    step "Compiling Quick Look extension"
+    mkdir -p "$appex/Contents/MacOS"
+    "${SWIFTC[@]}" -parse-as-library -module-name "$QL_NAME" -application-extension \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        -o "$appex/Contents/MacOS/$QL_NAME" "${QL_SOURCES[@]}"
+    cp QuickLook/Info.plist "$appex/Contents/Info.plist"
+    codesign --force --options runtime --entitlements QuickLook/QuickLook.entitlements --sign - "$appex"
 }
 
 run_tests() {
@@ -65,6 +82,9 @@ run_tests() {
     "${SWIFTC[@]}" -parse-as-library -o "$BUILD/webkit-tests" \
         $(ls Sources/*.swift | grep -vE '/(App|ReaderView|AppearancePanel)\.swift$') Tests/WebKitTests.swift
     "$BUILD/webkit-tests"
+    step "Running Quick Look preview tests"
+    "${SWIFTC[@]}" -parse-as-library -o "$BUILD/quicklook-tests" "${QL_SOURCES[@]}" Tests/QuickLookTests.swift
+    "$BUILD/quicklook-tests" Tests/fixtures
 }
 
 install_app() {
@@ -78,10 +98,14 @@ install_app() {
     mkdir -p "$INSTALL_DIR"
     rm -rf "$target"
     ditto "$APP" "$target"
-    # Register the installed copy; forget the build copy so Launch Services
-    # never prefers it.
+    # Register the installed copy (and its Quick Look extension); forget the
+    # build copy so Launch Services never prefers it.
     "$LSREGISTER" -f "$target"
     "$LSREGISTER" -u "$APP" 2>/dev/null || true
+    pluginkit -r "$APP/Contents/PlugIns/$QL_NAME.appex" 2>/dev/null || true
+    pluginkit -a "$target/Contents/PlugIns/$QL_NAME.appex"
+    qlmanage -r >/dev/null 2>&1 || true
+    qlmanage -r cache >/dev/null 2>&1 || true
     step "Making $APP_NAME the default app for .md files"
     "$(tool set-default)" "$target"
 }

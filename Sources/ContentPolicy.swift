@@ -1,5 +1,4 @@
 import Foundation
-import WebKit
 
 // Every decision about which links and images a document may use lives in this
 // file. Markdown files are untrusted input: a link must never run code or reach
@@ -199,27 +198,5 @@ enum ImagePolicy {
             }
         }
         return isBase64 ? "data:\(mime);base64,\(payload)" : nil
-    }
-}
-
-/// Serves `mdrd-image:` requests from the page, off the main thread.
-struct LocalImageHandler: URLSchemeHandler {
-    func reply(for request: URLRequest) -> AsyncThrowingStream<URLSchemeTaskResult, any Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task.detached(priority: .utility) {
-                do {
-                    guard let url = request.url else { throw CocoaError(.fileReadInvalidFileName) }
-                    let image = try ImagePolicy.load(url)
-                    continuation.yield(.response(URLResponse(
-                        url: url, mimeType: image.mimeType, expectedContentLength: image.data.count,
-                        textEncodingName: nil)))
-                    continuation.yield(.data(image.data))
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
     }
 }
