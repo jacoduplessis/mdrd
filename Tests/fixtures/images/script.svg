@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60" viewBox="0 0 240 60" onload="alert('svg onload')">
+  <script>alert("svg script")</script>
+  <image href="https://example.com/svg-pixel.gif" width="1" height="1"/>
+  <rect width="240" height="60" rx="8" fill="#e8f5e9" stroke="#2e7d32"/>
+  <text x="120" y="36" font-family="-apple-system, sans-serif" font-size="15" text-anchor="middle" fill="#1b5e20">SVG shown, script inert</text>
+</svg>

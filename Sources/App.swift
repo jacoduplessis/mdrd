@@ -1,0 +1,69 @@
+import AppKit
+import SwiftUI
+
+@main
+struct MarkdownReaderApp: App {
+    init() {
+        // The menu shows ⌘+, which AppKit only matches with Shift held. Most
+        // people press ⌘= for it, so accept that too.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers == "="
+            else { return event }
+            Preferences.stepZoom(by: +1)
+            return nil
+        }
+    }
+
+    var body: some Scene {
+        DocumentGroup(viewing: MarkdownFile.self) { file in
+            ReaderView(document: file.document, fileURL: file.fileURL)
+        }
+        .defaultSize(width: 1040, height: 820)
+        .commands {
+            SidebarCommands()
+            FindCommands()
+            ViewCommands()
+        }
+    }
+}
+
+extension FocusedValues {
+    @Entry var findNavigatorPresented: Binding<Bool>?
+    @Entry var showsSource: Binding<Bool>?
+}
+
+struct FindCommands: Commands {
+    @FocusedValue(\.findNavigatorPresented) private var isFinding
+
+    var body: some Commands {
+        CommandGroup(after: .textEditing) {
+            Button("Find…") { isFinding?.wrappedValue = true }
+                .keyboardShortcut("f")
+                .disabled(isFinding == nil)
+        }
+    }
+}
+
+/// View menu: source toggle and zoom. Zoom is app-wide and remembered.
+struct ViewCommands: Commands {
+    @FocusedValue(\.showsSource) private var showsSource
+
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            Button(showsSource?.wrappedValue == true ? "Show Rendered Document" : "Show Markdown Source") {
+                showsSource?.wrappedValue.toggle()
+            }
+            .keyboardShortcut("u")
+            .disabled(showsSource == nil)
+            Divider()
+            Button("Actual Size") { Preferences.resetZoom() }
+                .keyboardShortcut("0")
+            Button("Zoom In") { Preferences.stepZoom(by: +1) }
+                .keyboardShortcut("+")
+            Button("Zoom Out") { Preferences.stepZoom(by: -1) }
+                .keyboardShortcut("-")
+            Divider()
+        }
+    }
+}

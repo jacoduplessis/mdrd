@@ -1,0 +1,11 @@
+# Build output (app bundle, icon, test binaries)
+build/
+
+# macOS
+.DS_Store
+
+# Xcode / SwiftPM, if the sources are ever opened there
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate

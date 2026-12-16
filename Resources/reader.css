@@ -1,0 +1,270 @@
+/* Markdown Reader stylesheet. Inlined into every page (the CSP allows no
+   other styles). The page background is transparent: the app paints the
+   theme's background behind the web view. Themes set colours only. */
+
+:root {
+    color-scheme: light dark;
+    --text: #1f2328;
+    --muted: #59636e;
+    --link: #0969da;
+    --border: #d1d9e0;
+    --subtle: rgba(129, 139, 152, 0.10);
+    --code: rgba(129, 139, 152, 0.16);
+    --stripe: rgba(129, 139, 152, 0.06);
+    --mark: rgba(255, 212, 0, 0.35);
+    --warn: #cf222e;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --text: #e2e4e8;
+        --muted: #9198a1;
+        --link: #4493f8;
+        --border: #3d444d;
+        --subtle: rgba(150, 160, 175, 0.10);
+        --code: rgba(150, 160, 175, 0.18);
+        --stripe: rgba(150, 160, 175, 0.05);
+        --mark: rgba(255, 212, 0, 0.30);
+        --warn: #f85149;
+    }
+}
+
+/* Themes chosen in the Aa popover (set as <html data-theme="…">). */
+
+:root[data-theme="white"] {
+    color-scheme: light;
+    --text: #1f2328;
+    --muted: #59636e;
+    --link: #0969da;
+    --border: #d1d9e0;
+    --subtle: rgba(129, 139, 152, 0.10);
+    --code: rgba(129, 139, 152, 0.16);
+    --stripe: rgba(129, 139, 152, 0.06);
+    --mark: rgba(255, 212, 0, 0.35);
+    --warn: #cf222e;
+}
+
+:root[data-theme="sepia"] {
+    color-scheme: light;
+    --text: #4f321c;
+    --muted: #7d6149;
+    --link: #a1501d;
+    --border: #dccdb2;
+    --subtle: rgba(120, 85, 40, 0.08);
+    --code: rgba(120, 85, 40, 0.12);
+    --stripe: rgba(120, 85, 40, 0.05);
+    --mark: rgba(230, 170, 0, 0.30);
+    --warn: #b3261e;
+}
+
+:root[data-theme="gray"] {
+    color-scheme: dark;
+    --text: #d7d7d8;
+    --muted: #a9a9ad;
+    --link: #93bbff;
+    --border: #66666b;
+    --subtle: rgba(255, 255, 255, 0.07);
+    --code: rgba(255, 255, 255, 0.12);
+    --stripe: rgba(255, 255, 255, 0.04);
+    --mark: rgba(255, 212, 0, 0.30);
+    --warn: #ff8a80;
+}
+
+:root[data-theme="night"] {
+    color-scheme: dark;
+    --text: #b0b0b0;
+    --muted: #7f7f7f;
+    --link: #6ea8fe;
+    --border: #333333;
+    --subtle: rgba(255, 255, 255, 0.05);
+    --code: rgba(255, 255, 255, 0.09);
+    --stripe: rgba(255, 255, 255, 0.03);
+    --mark: rgba(255, 212, 0, 0.25);
+    --warn: #f85149;
+}
+
+html {
+    background: transparent;
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    margin: 0;
+    color: var(--text);
+    font-size: 16px;
+    line-height: 1.6;
+    font-family: var(--reader-font, -apple-system, BlinkMacSystemFont, sans-serif);
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: break-word;
+}
+
+main {
+    max-width: 50rem;
+    margin: 0 auto;
+    padding: 2.25rem 2.5rem 6rem;
+}
+
+main > :first-child { margin-top: 0; }
+main > :last-child { margin-bottom: 0; }
+
+/* Headings */
+
+h1, h2, h3, h4, h5, h6 {
+    margin: 1.6em 0 0.6em;
+    font-weight: 600;
+    line-height: 1.25;
+    scroll-margin-top: 1rem;
+}
+h1 { font-size: 2em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+h2 { font-size: 1.5em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.25em; }
+h4 { font-size: 1em; }
+h5 { font-size: 0.875em; }
+h6 { font-size: 0.85em; color: var(--muted); }
+
+/* Blocks */
+
+p, blockquote, ul, ol, pre, .table-wrap { margin: 0 0 1em; }
+
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+blockquote {
+    margin-left: 0;
+    padding: 0 1em;
+    color: var(--muted);
+    border-left: 0.25em solid var(--border);
+}
+blockquote > :last-child { margin-bottom: 0; }
+
+hr {
+    height: 2px;
+    margin: 1.75em 0;
+    border: 0;
+    background: var(--border);
+}
+
+/* Lists */
+
+ul, ol { padding-left: 2em; }
+li + li { margin-top: 0.25em; }
+li > p { margin: 0 0 0.5em; }
+li > p:last-child { margin-bottom: 0; }
+li > ul, li > ol { margin: 0.25em 0 0; }
+li.task { list-style: none; }
+.task-box {
+    position: relative;
+    display: inline-block;
+    box-sizing: border-box;
+    width: 0.95em;
+    height: 0.95em;
+    margin: 0 0.5em 0 -1.45em;
+    vertical-align: -0.12em;
+    border: 1.5px solid var(--muted);
+    border-radius: 0.25em;
+}
+.task-box.checked { background: var(--link); border-color: var(--link); }
+.task-box.checked::after {
+    content: "";
+    position: absolute;
+    left: 0.27em;
+    top: 0.08em;
+    width: 0.22em;
+    height: 0.48em;
+    border: solid #fff;
+    border-width: 0 0.12em 0.12em 0;
+    transform: rotate(45deg);
+}
+
+/* Code */
+
+code, kbd, pre {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.875em;
+}
+:not(pre) > code {
+    padding: 0.15em 0.35em;
+    border-radius: 5px;
+    background: var(--code);
+}
+pre {
+    padding: 0.9em 1.1em;
+    overflow-x: auto;
+    border-radius: 8px;
+    background: var(--subtle);
+    line-height: 1.45;
+}
+pre code { font-size: inherit; }
+kbd {
+    padding: 0.1em 0.4em;
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    font-size: 0.8em;
+}
+mark { background: var(--mark); color: inherit; }
+del { color: var(--muted); }
+
+/* Tables */
+
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 0.4em 0.85em; border: 1px solid var(--border); }
+th { font-weight: 600; background: var(--subtle); }
+tbody tr:nth-child(2n) { background: var(--stripe); }
+.align-center { text-align: center; }
+.align-right { text-align: right; }
+
+/* Images and things the reader refuses to load or run */
+
+img { max-width: 100%; height: auto; }
+
+.image-placeholder {
+    display: inline-block;
+    padding: 0.05em 0.5em;
+    border: 1px dashed var(--border);
+    border-radius: 5px;
+    color: var(--muted);
+    font-size: 0.9em;
+}
+.image-placeholder::before { content: "\1F5BC\FE0E  "; }
+
+pre.raw-html { color: var(--muted); background: transparent; border: 1px dashed var(--border); }
+span.raw-html { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; }
+
+.blocked-link {
+    text-decoration: underline dotted var(--warn);
+    text-underline-offset: 0.2em;
+    cursor: not-allowed;
+}
+
+/* Markdown source view (⌘U): numbered lines that wrap under their text. */
+
+pre.source {
+    counter-reset: line;
+    margin: 0;
+    padding: 0;
+    background: none;
+    border-radius: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+}
+pre.source .line {
+    display: block;
+    position: relative;
+    min-height: 1.55em;
+    padding-left: 4.2em;
+}
+pre.source .line::before {
+    counter-increment: line;
+    content: counter(line);
+    position: absolute;
+    left: 0;
+    width: 3.2em;
+    text-align: right;
+    color: var(--muted);
+    opacity: 0.7;
+    -webkit-user-select: none;
+    user-select: none;
+}
