@@ -23,7 +23,8 @@ network access.
 
 ## Build and install
 
-Requires macOS 26.4+ and Xcode (for `swiftc`).
+Requires macOS 26.4+ and Xcode (for `swiftc`). The Command Line Tools alone can
+run the tests but not build the app, as they lack SwiftUI's macros.
 
 ```sh
 git clone https://github.com/jacoduplessis/mdrd.git
@@ -43,6 +44,23 @@ Markdown Reader under "Open with", then "Change All…".
 
 The Quick Look preview is registered by `install` and can be switched off in
 System Settings ▸ General ▸ Login Items & Extensions ▸ Quick Look.
+
+**On a Mac without Xcode** (same macOS, Apple silicon), copy the built app
+instead of building it:
+
+```sh
+# On the Mac that built it:
+ditto -c -k --keepParent "build/Markdown Reader.app" MarkdownReader.zip
+# On the other Mac, once the zip is there:
+ditto -x -k MarkdownReader.zip ~/Applications
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ~/Applications/"Markdown Reader.app"
+pluginkit -a ~/Applications/"Markdown Reader.app"/Contents/PlugIns/MarkdownQuickLook.appex
+```
+
+Then make it the default for Markdown files in Finder as above. Copy the zip
+with `scp`, `rsync` or similar: a file received through a browser, AirDrop or
+Mail is quarantined, and macOS then blocks the ad hoc signed app until you allow
+it in System Settings ▸ Privacy & Security.
 
 ## PDF from the terminal
 

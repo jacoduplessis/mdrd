@@ -55,7 +55,13 @@ build_app() {
     step "Compiling $APP_NAME"
     rm -rf "$APP"
     mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-    "${SWIFTC[@]}" -parse-as-library -o "$APP/Contents/MacOS/$EXECUTABLE" Sources/*.swift
+    if ! "${SWIFTC[@]}" -parse-as-library -o "$APP/Contents/MacOS/$EXECUTABLE" Sources/*.swift; then
+        if [[ "$(xcode-select -p 2>/dev/null)" == *CommandLineTools* ]]; then
+            echo "The app needs Xcode to build: the Command Line Tools lack SwiftUI's macros." >&2
+            echo "Install Xcode, or copy a built Markdown Reader.app from another Mac (see README)." >&2
+        fi
+        exit 1
+    fi
     cp Info.plist "$APP/Contents/Info.plist"
     cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/"
     build_quicklook
@@ -127,13 +133,16 @@ install_app() {
     qlmanage -r >/dev/null 2>&1 || true
     qlmanage -r cache >/dev/null 2>&1 || true
     step "Making $APP_NAME the default app for .md files"
-    "$(tool set-default)" "$target"
+    # Needs the user to confirm a prompt; the rest of the install does not.
+    "$(tool set-default)" "$target" || true
 }
 
 case "${1:-build}" in
     build) build_app ;;
     test) run_tests ;;
-    install) run_tests && build_app && install_app && install_sublime ;;
+    # One step after another (not &&): `set -e` is off inside a && chain, so
+    # a failed compile would otherwise go on to install an incomplete app.
+    install) run_tests; build_app; install_app; install_sublime ;;
     sublime) install_sublime ;;
     clean) rm -rf "$BUILD" ;;
     *) echo "usage: $0 [build|test|install|sublime|clean]" >&2; exit 2 ;;
