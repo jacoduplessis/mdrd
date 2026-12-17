@@ -61,6 +61,35 @@ struct QuickLookTests {
         controller.view.displayIfNeeded()
         check(Date().timeIntervalSince(bombStart) < 1, String(format: "table bomb previews in %.2f s", Date().timeIntervalSince(bombStart)))
 
+        // Quick Look's vibrant dark appearance: code chips and the table header
+        // are light tints over the page, not black boxes.
+        if let textView, let layout = textView.layoutManager, let container = textView.textContainer {
+            let sample = FileManager.default.temporaryDirectory.appending(path: "mdrd-ql-code-\(ProcessInfo.processInfo.processIdentifier).md")
+            try Data("Some `IsCurrent` code.\n\n| Header cell |\n|---|\n| x |\n".utf8).write(to: sample)
+            defer { try? FileManager.default.removeItem(at: sample) }
+            window.appearance = NSAppearance(named: .vibrantDark)
+            window.setContentSize(NSSize(width: 900, height: 400))
+            controller.show(sample)
+            controller.view.layoutSubtreeIfNeeded()
+            let visible = textView.visibleRect
+            let rep = textView.bitmapImageRepForCachingDisplay(in: visible)!
+            textView.cacheDisplay(in: visible, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / visible.width
+            func brightness(_ point: NSPoint) -> CGFloat {
+                rep.colorAt(x: Int((point.x - visible.minX) * scale), y: Int((point.y - visible.minY) * scale))?.usingColorSpace(.sRGB)?.redComponent ?? -1
+            }
+            func rect(of needle: String) -> NSRect {
+                let characters = (textView.string as NSString).range(of: needle)
+                let glyphs = layout.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+                return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+            }
+            let code = rect(of: "IsCurrent"), header = rect(of: "Header cell")
+            let page = brightness(NSPoint(x: visible.maxX - 4, y: code.midY))
+            check(brightness(NSPoint(x: code.minX - 1, y: code.midY)) > page + 0.02, "vibrant dark: the code chip is a light tint, not black")
+            check(brightness(NSPoint(x: header.maxX + 40, y: header.midY)) > page + 0.01, "vibrant dark: the table header is a light tint, not black")
+            window.appearance = nil
+        }
+
         if let directory = ProcessInfo.processInfo.environment["QL_SNAPSHOT_DIR"], let textView {
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 window.appearance = NSAppearance(named: appearance)

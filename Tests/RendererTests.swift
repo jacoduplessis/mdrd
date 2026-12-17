@@ -227,6 +227,35 @@ struct RendererTests {
     static func testInline() {
         let text = render("Press <kbd>Cmd</kbd>, H<sub>2</sub>O, <b onclick=x>no</b>, x <br><br> y and a<br>b")
         check(font(text, of: "Cmd")?.isFixedPitch == true, "<kbd> is monospaced")
+
+        // Inline code: warm text on a warm chip, spaced by kerning; the text itself is unchanged.
+        let palette = Palette(.auto)
+        let code = render("See (`OrderID`) and <kbd>Esc</kbd>.")
+        check(code.string.contains("(OrderID)"), "code keeps its text (copy and find still match)")
+        // Dynamic colours are compared by what they resolve to in light and dark.
+        func same(_ value: Any?, _ expected: NSColor) -> Bool {
+            guard let color = value as? NSColor else { return false }
+            return [NSAppearance.Name.aqua, .darkAqua].allSatisfy { name in
+                var pair: (NSColor?, NSColor?)
+                NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+                    pair = (color.usingColorSpace(.sRGB), expected.usingColorSpace(.sRGB))
+                }
+                return pair.0 != nil && pair.0 == pair.1
+            }
+        }
+        check(same(attribute(.codeChip, in: code, of: "OrderID"), palette.codeFill)
+              && same(attribute(.foregroundColor, in: code, of: "OrderID"), palette.codeText)
+              && attribute(.backgroundColor, in: code, of: "OrderID") == nil, "inline code is warm text on a warm chip")
+        check(attribute(.kern, in: code, of: "(") as? CGFloat == CodeChip.gap && attribute(.kern, in: code, of: "D)") as? CGFloat == CodeChip.gap,
+              "the chip has room on both sides")
+        check(same(attribute(.codeChip, in: code, of: "Esc"), palette.fill)
+              && !same(attribute(.foregroundColor, in: code, of: "Esc"), palette.codeText), "<kbd> is a neutral key cap")
+        // Quick Look gives previews a vibrant appearance; the fills must stay light tints there.
+        for (name, color) in [("fill", palette.fill), ("code chip", palette.codeFill), ("code text", palette.codeText)] {
+            var resolved: NSColor?
+            NSAppearance(named: .vibrantDark)!.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.sRGB) }
+            check((resolved?.redComponent ?? 0) > 0.8, "\(name) is light under the vibrant dark appearance")
+        }
         check((attribute(.baselineOffset, in: text, of: "2") as? CGFloat ?? 0) < 0, "<sub> is lowered")
         check(text.string.contains("<b onclick=x>"), "tag with attributes is shown as text")
         check(text.string.contains("x \u{2028}\u{2028} y") && text.string.contains("a\u{2028}b"), "<br> breaks the line, also twice")

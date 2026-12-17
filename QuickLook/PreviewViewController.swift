@@ -12,6 +12,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     private let textView = CenteredTextView(usingTextLayoutManager: false)   // TextKit 1: tables and text blocks
 
     override func loadView() {
+        textView.textContainer?.replaceLayoutManager(CodeChipLayoutManager())
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = true

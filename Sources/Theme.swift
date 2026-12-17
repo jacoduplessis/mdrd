@@ -8,7 +8,11 @@ struct Palette {
     let secondary: NSColor
     let link: NSColor
     let separator: NSColor
+    /// Code blocks, table headers and key caps.
     let fill: NSColor
+    /// Inline code: warm text on a matching warm chip.
+    let codeText: NSColor
+    let codeFill: NSColor
     let warning: NSColor
     let background: NSColor
     /// The appearance the document view should use (scroll bars, find bar,
@@ -22,7 +26,12 @@ struct Palette {
             secondary = .secondaryLabelColor
             link = .linkColor
             separator = .separatorColor
-            fill = .quaternarySystemFill
+            // Explicit colours: the system fills are meant for vibrant panels
+            // and draw almost black under Quick Look's vibrant appearance.
+            fill = theme == .auto ? Self.dynamic(dark: Self.white(0.07), light: Self.black(0.045)) : Self.black(0.045)
+            codeText = theme == .auto ? Self.dynamic(dark: Self.rgb(0xF6B190), light: Self.rgb(0xA63D14)) : Self.rgb(0xA63D14)
+            codeFill = theme == .auto ? Self.dynamic(dark: Self.rgb(0xF4A27A, alpha: 0.14), light: Self.rgb(0xE0602A, alpha: 0.10))
+                : Self.rgb(0xE0602A, alpha: 0.10)
             warning = .systemRed
             background = theme == .auto ? .textBackgroundColor : .white
             appearanceName = theme == .auto ? nil : .aqua
@@ -32,6 +41,8 @@ struct Palette {
             link = Self.rgb(0xA1501D)
             separator = Self.rgb(0xDCCDB2)
             fill = Self.rgb(0x785528, alpha: 0.10)
+            codeText = Self.rgb(0x9C3F12)
+            codeFill = Self.rgb(0xC8602A, alpha: 0.12)
             warning = Self.rgb(0xB3261E)
             background = Self.rgb(0xF8F1E3)
             appearanceName = .aqua
@@ -41,6 +52,8 @@ struct Palette {
             link = Self.rgb(0x93BBFF)
             separator = Self.rgb(0x66666B)
             fill = Self.rgb(0xFFFFFF, alpha: 0.08)
+            codeText = Self.rgb(0xF8BC9C)
+            codeFill = Self.rgb(0xF4A27A, alpha: 0.18)
             warning = Self.rgb(0xFF8A80)
             background = Self.rgb(0x4A4A4D)
             appearanceName = .darkAqua
@@ -50,11 +63,27 @@ struct Palette {
             link = Self.rgb(0x6EA8FE)
             separator = Self.rgb(0x333333)
             fill = Self.rgb(0xFFFFFF, alpha: 0.06)
+            codeText = Self.rgb(0xE09A78)
+            codeFill = Self.rgb(0xF4A27A, alpha: 0.12)
             warning = Self.rgb(0xF85149)
             background = Self.rgb(0x121212)
             appearanceName = .darkAqua
         }
     }
+
+    /// One colour for dark appearances (including Quick Look's vibrant
+    /// dark) and another for light ones.
+    private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark]) {
+            case .darkAqua?, .vibrantDark?: dark
+            default: light
+            }
+        }
+    }
+
+    private static func white(_ alpha: CGFloat) -> NSColor { NSColor(srgbRed: 1, green: 1, blue: 1, alpha: alpha) }
+    private static func black(_ alpha: CGFloat) -> NSColor { NSColor(srgbRed: 0, green: 0, blue: 0, alpha: alpha) }
 
     private static func rgb(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,

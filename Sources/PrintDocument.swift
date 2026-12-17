@@ -42,6 +42,7 @@ enum PrintDocument {
 
         let width = printInfo.paperSize.width - printInfo.leftMargin - printInfo.rightMargin
         let view = PrintTextView(usingTextLayoutManager: false)   // TextKit 1: tables and text blocks
+        view.textContainer?.replaceLayoutManager(CodeChipLayoutManager())
         view.frame = NSRect(x: 0, y: 0, width: width, height: 100)
         view.textContainerInset = .zero
         view.isEditable = false

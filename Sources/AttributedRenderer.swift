@@ -240,6 +240,7 @@ private struct AttributedWriter {
     private var tables: [Int: NSTextTable] = [:]
     private var plainTables: Set<Int> = []
     private var continuesPlainRow = false
+    private var spaceAfterTable = false   // NSTextTable ignores its own bottom margin
     // Outline, anchors and images.
     private var heading: (level: Int, location: Int, title: String)?
     private var outline: [OutlineItem] = []
@@ -380,6 +381,7 @@ private struct AttributedWriter {
             stack.removeLast()
         case .table:
             tables[block.identity] = nil
+            spaceAfterTable = true
         case .blockQuote, .codeBlock:
             textBlocks[block.identity] = nil
         case .orderedList, .unorderedList:
@@ -514,6 +516,15 @@ private struct AttributedWriter {
             rule.setWidth(14, type: .absoluteValueType, for: .margin, edge: .maxY)
             blocks.append(rule)
             font = NSFont.systemFont(ofSize: 2)
+        }
+
+        if spaceAfterTable {
+            spaceAfterTable = false
+            if let outer = blocks.first, !(outer is NSTextTableBlock) {
+                outer.setWidth(max(outer.width(for: .margin, edge: .minY), 14), type: .absoluteValueType, for: .margin, edge: .minY)
+            } else if blocks.isEmpty {
+                spacingBefore = max(spacingBefore, 12)
+            }
         }
 
         let style = NSMutableParagraphStyle()
@@ -659,22 +670,45 @@ private struct AttributedWriter {
         }
         if monospaced {
             font = Typography.monospaced(like: font)
-            attributes[.backgroundColor] = palette.fill
+            // Inline code: warm text on a warm chip. <kbd>: a neutral key cap.
+            let isKey = !inline.contains(.code) && openInlineTags.contains("kbd") && !openInlineTags.contains("code")
+            attributes[.codeChip] = isKey ? palette.fill : palette.codeFill
+            if !isKey { attributes[.foregroundColor] = palette.codeText }
         }
         if !traits.isEmpty { font = Typography.adding(traits, to: font) }
         if scale != 1 { font = NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font }
         attributes[.font] = font
         if strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        if highlight { attributes[.backgroundColor] = NSColor.systemYellow.withAlphaComponent(0.35) }
+        if highlight { attributes[.backgroundColor] = NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 0.35) }
         if baseline != 0 { attributes[.baselineOffset] = baseline }
         if let link { styleLink(link, text: text, in: &attributes) }
 
         if let image {
             appendImage(image, alt: text, attributes: attributes)
+        } else if attributes[.codeChip] != nil {
+            appendChip(text, attributes: attributes)
         } else {
             out.append(NSAttributedString(string: text, attributes: attributes))
         }
+    }
+
+    /// Code on a chip, with room around it: kerning after the character
+    /// before it and after its own last character (the chip covers most of
+    /// both gaps). The text itself is unchanged, so copy and find still match.
+    private mutating func appendChip(_ text: String, attributes: [NSAttributedString.Key: Any]) {
+        guard !text.isEmpty else { return }
+        let previous = out.length - 1
+        if previous >= paragraphStart, previous >= 0 {
+            let character = out.mutableString.character(at: previous)
+            if out.attribute(.codeChip, at: previous, effectiveRange: nil) != nil {
+                out.removeAttribute(.kern, range: NSRange(location: previous, length: 1))   // the same chip goes on
+            } else if character != 0x09, character != 0x0A, character != 0x2028 {
+                out.addAttribute(.kern, value: CodeChip.gap, range: NSRange(location: previous, length: 1))
+            }
+        }
+        out.append(NSAttributedString(string: text, attributes: attributes))
+        out.addAttribute(.kern, value: CodeChip.gap, range: out.mutableString.rangeOfComposedCharacterSequence(at: out.length - 1))
     }
 
     private mutating func appendImage(_ url: URL, alt rawAlt: String, attributes: [NSAttributedString.Key: Any]) {
@@ -894,6 +928,44 @@ private extension AttributedWriter.Block {
         case .paragraph, .header, .codeBlock, .thematicBreak, .tableCell, .other: true
         default: false
         }
+    }
+}
+
+extension NSAttributedString.Key {
+    /// Inline code and key caps: the fill of the chip drawn behind them (see
+    /// CodeChipLayoutManager).
+    static let codeChip = NSAttributedString.Key("mdrdCodeChip")
+}
+
+enum CodeChip {
+    static let gap: CGFloat = 3      // kerning on each side
+    static let pad: CGFloat = 2.5    // how far the chip reaches into it
+    static let radius: CGFloat = 4
+}
+
+/// Draws the rounded chips behind inline code (`.codeChip`), under the
+/// selection and the text. Used by the reader, printing and Quick Look.
+final class CodeChipLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        if let storage = textStorage, let container = textContainers.first {
+            let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+            storage.enumerateAttribute(.codeChip, in: characters) { value, range, _ in
+                guard let fill = value as? NSColor else { return }
+                let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: 15)
+                let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                fill.setFill()
+                // One rect per line the code is on.
+                enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                        in: container) { rect, _ in
+                    let glyph = self.glyphIndex(for: NSPoint(x: rect.midX, y: rect.midY), in: container)
+                    let baseline = self.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + self.location(forGlyphAt: glyph).y
+                    let chip = NSRect(x: origin.x + rect.minX - CodeChip.pad, y: origin.y + baseline - font.ascender - 1,
+                                      width: rect.width + 2 * CodeChip.pad - CodeChip.gap, height: font.ascender - font.descender + 2)
+                    NSBezierPath(roundedRect: chip, xRadius: CodeChip.radius, yRadius: CodeChip.radius).fill()
+                }
+            }
+        }
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 }
 

@@ -30,6 +30,7 @@ final class DocumentTextView: NSObject, NSTextViewDelegate {
     override init() {
         ruler = LineNumberRuler(textView: textView)
         super.init()
+        textView.textContainer?.replaceLayoutManager(CodeChipLayoutManager())
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = true
