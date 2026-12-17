@@ -1,12 +1,12 @@
+import AppKit
 import SwiftUI
-import WebKit
 
 struct ReaderView: View {
     let document: MarkdownFile
     let fileURL: URL?
 
     // Created once, on appear: SwiftUI may re-create this view struct many
-    // times, and a model per init would build a throwaway web view each time.
+    // times, and a model per init would build a throwaway text view each time.
     @State private var model: ReaderModel?
 
     var body: some View {
@@ -24,7 +24,6 @@ private struct ReaderContent: View {
     let document: MarkdownFile
     let fileURL: URL?
 
-    @State private var isFinding = false
     @AppStorage(Preferences.zoomKey) private var zoom = Preferences.defaultZoom
     @AppStorage(Preferences.themeKey) private var theme = ReaderTheme.auto
     @AppStorage(Preferences.fontKey) private var font = ReaderFont.sanFrancisco
@@ -42,12 +41,8 @@ private struct ReaderContent: View {
             OutlineSidebar(items: model.outline, select: model.reveal)
                 .navigationSplitViewColumnWidth(min: 160, ideal: 230, max: 400)
         } detail: {
-            WebView(model.page)
-                .webViewLinkPreviews(.disabled)
-                .webViewBackForwardNavigationGestures(.disabled)
-                .webViewContentBackground(.hidden)
-                .findNavigator(isPresented: $isFinding)
-                .background(theme.background)
+            DocumentTextViewHost(view: model.view)
+                .background(Color(nsColor: Palette(theme).background))
         }
         .toolbar {
             ToolbarItem {
@@ -62,7 +57,7 @@ private struct ReaderContent: View {
                 AppearanceButton()
             }
         }
-        .focusedSceneValue(\.findNavigatorPresented, $isFinding)
+        .focusedSceneValue(\.documentActions, DocumentActions(find: model.showFind, print: model.printDocument))
         .focusedSceneValue(\.showsSource, showsSource)
         .onChange(of: document.text, initial: true) {
             model.show(document.text, fileURL: fileURL, style: style)
@@ -70,6 +65,14 @@ private struct ReaderContent: View {
         .onChange(of: fileURL) { model.documentMoved(to: fileURL) }
         .onChange(of: style) { model.setStyle(style) }
     }
+}
+
+/// Puts the AppKit document view into the SwiftUI window.
+private struct DocumentTextViewHost: NSViewRepresentable {
+    let view: DocumentTextView
+
+    func makeNSView(context: Context) -> NSScrollView { view.scrollView }
+    func updateNSView(_ nsView: NSScrollView, context: Context) {}
 }
 
 struct OutlineSidebar: View {

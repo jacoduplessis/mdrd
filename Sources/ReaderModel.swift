@@ -1,68 +1,62 @@
 import AppKit
-import WebKit
 import os
 
 private let log = Logger(subsystem: "local.mdrd.MarkdownReader", category: "render")
 
-/// Owns one window's web view and keeps it in sync with the document.
-///
-/// The web view is locked down: WebKit Lockdown Mode, no JavaScript from the
-/// page, no persistent storage, local images only through `LocalImageHandler`,
-/// and every navigation vetted by `NavigationGuard`. The app's own small
-/// scripts (swap content, zoom, jump to heading) run in a separate content
-/// world the page cannot reach.
 /// What a window shows: the rendered document or its Markdown source.
 enum ViewMode: Sendable {
     case rendered, source
 }
 
-/// One render of a document: the rendered page body and the source view body.
+/// One render of a document: the rendered text and the source view.
 struct RenderOutput: Sendable {
-    let rendered: RenderedMarkdown
-    let sourceHTML: String
+    let markdown: String
+    let document: RenderedDocument
+    let source: SourceDocument
+    /// Where the document's local images may come from.
+    let imageRoot: String?
 
-    static func make(_ markdown: String, fileURL: URL?) -> RenderOutput? {
-        guard let rendered = MarkdownRenderer.render(markdown, documentURL: fileURL) else { return nil }
-        return RenderOutput(rendered: rendered, sourceHTML: MarkdownRenderer.sourceHTML(markdown))
+    static func make(_ markdown: String, fileURL: URL?, style: ReaderStyle) -> RenderOutput? {
+        let options = RenderOptions(mode: .reader, style: style)
+        guard let document = AttributedRenderer.render(markdown, documentURL: fileURL, options: options) else { return nil }
+        return RenderOutput(markdown: markdown, document: document, source: AttributedRenderer.source(markdown, options: options),
+                            imageRoot: fileURL.flatMap(ImagePolicy.imageRoot(for:)))
     }
 }
 
+/// Owns one window's document view and keeps it in sync with the file and
+/// the reading settings.
 @MainActor
 @Observable
 final class ReaderModel {
-    let page: WebPage
+    @ObservationIgnored let view = DocumentTextView()
     private(set) var outline: [OutlineItem] = []
     private(set) var mode = ViewMode.rendered
 
-    @ObservationIgnored private var pageLoaded = false
     @ObservationIgnored private var style = ReaderStyle()
     @ObservationIgnored private var fileURL: URL?
     @ObservationIgnored private var watcher: FileWatcher?
-    @ObservationIgnored private var bodies: [ViewMode: String] = [:]
-    @ObservationIgnored private var scrollPositions: [ViewMode: Double] = [:]
-    // At most one render runs at a time. A request that arrives meanwhile
-    // cancels it and waits; only the newest waiting request is kept.
+    @ObservationIgnored private var current: RenderOutput?
+    @ObservationIgnored private var positions: [ViewMode: ScrollPosition] = [:]
+    // At most one render runs at a time. Requests only record what is wanted
+    // (new text, a reload from disk, or the current style); each render starts
+    // from the latest of all of them, and a request that arrives meanwhile
+    // cancels it, so the next one starts over with everything up to date.
+    private enum Content: Sendable { case text(String), disk(URL) }
+    @ObservationIgnored private var pending: Content?
+    @ObservationIgnored private var pendingID = 0
+    @ObservationIgnored private var needsRender = false
     @ObservationIgnored private var rendering: Task<Void, Never>?
-    @ObservationIgnored private var queued: (@Sendable () -> RenderOutput?)?
-
-    @ObservationIgnored private let stylesheet: String
 
     /// `openLink` receives the destination of every clicked link (see
     /// `LinkRouter`); tests pass a recorder instead.
-    init(openLink: @escaping @MainActor (URL) -> Void = LinkRouter.open, stylesheet: String = ReaderModel.bundledStylesheet) {
-        self.stylesheet = stylesheet
-        page = WebPage(configuration: Self.makeConfiguration(), navigationDecider: NavigationGuard(openLink: openLink))
+    init(openLink: @escaping @MainActor (URL) -> Void = LinkRouter.open) {
+        view.openLink = openLink
+        view.apply(Palette(style.theme), maxTextWidth: maxTextWidth)
     }
 
-    static func makeConfiguration() -> WebPage.Configuration {
-        var configuration = WebPage.Configuration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultNavigationPreferences.allowsContentJavaScript = false
-        configuration.defaultNavigationPreferences.isLockdownModeEnabled = true
-        if let scheme = URLScheme(ImagePolicy.scheme) {
-            configuration.urlSchemeHandlers[scheme] = LocalImageHandler()
-        }
-        return configuration
+    isolated deinit {
+        rendering?.cancel()
     }
 
     /// Shows the document as opened, and from then on re-renders whenever
@@ -71,7 +65,7 @@ final class ReaderModel {
         self.style = style
         watch(fileURL)
         log.debug("Rendering \(markdown.utf8.count) bytes")
-        schedule { RenderOutput.make(markdown, fileURL: fileURL) }
+        request(.text(markdown))
     }
 
     /// The document was renamed or moved: follow it and show what is on disk.
@@ -80,40 +74,53 @@ final class ReaderModel {
         reloadFromDisk()
     }
 
+    /// Size, theme or font changed: render again.
     func setStyle(_ newStyle: ReaderStyle) {
+        guard newStyle != style else { return }
         style = newStyle
-        guard pageLoaded else { return }   // load() applies it when done
-        Task { await applyStyle() }
+        request(nil)
     }
 
-    /// Switches between the rendered page and the source. Each keeps its own
-    /// scroll position.
+    /// Switches between the rendered document and the source. Each keeps its
+    /// own place.
     func setMode(_ newMode: ViewMode) {
         guard newMode != mode else { return }
-        let oldMode = mode
+        positions[mode] = view.position
         mode = newMode
+        display(at: positions[newMode] ?? .top)
+    }
+
+    /// Scrolls to a heading, switching back to the rendered document if needed.
+    func reveal(_ item: OutlineItem) {
+        if mode == .source { setMode(.rendered) }
+        view.scroll(toCharacter: item.location)
+    }
+
+    func showFind() {
+        view.showFindBar()
+    }
+
+    /// Prints (or saves as PDF) the document: White theme, print size, the
+    /// reader's font, with images.
+    func printDocument() {
+        guard let window = view.scrollView.window else { return }
+        let info = PrintDocument.configure(NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo())
         Task {
-            scrollPositions[oldMode] = await scrollOffset()
-            await display()
-            await scroll(to: scrollPositions[newMode] ?? 0)
+            guard let printable = await makePrintView(for: info) else { return }
+            NSPrintOperation(view: printable, printInfo: info).runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
         }
     }
 
-    /// Scrolls to a heading, switching back to the rendered page if needed.
-    func reveal(_ item: OutlineItem) {
-        Task {
-            if mode == .source {
-                scrollPositions[.source] = await scrollOffset()
-                mode = .rendered
-                await display()
-            }
-            _ = try? await page.callJavaScript(
-                "document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' })",
-                arguments: ["id": item.id], contentWorld: .defaultClient)
-        }
+    func makePrintView(for info: NSPrintInfo) async -> NSTextView? {
+        guard let markdown = current?.markdown else { return nil }
+        return await PrintDocument.makeView(markdown, fileURL: fileURL, font: style.font, printInfo: info)
     }
 
     // MARK: Rendering
+
+    private var maxTextWidth: CGFloat? {
+        mode == .source ? nil : 800 * Preferences.clampedZoom(style.zoom)
+    }
 
     private func watch(_ url: URL?) {
         fileURL = url
@@ -126,34 +133,56 @@ final class ReaderModel {
     private func reloadFromDisk() {
         guard let fileURL else { return }
         log.debug("File changed on disk; reloading")
-        schedule {
-            // If the file is gone or unreadable, keep showing what we have.
-            guard let markdown = try? DocumentText.read(contentsOf: fileURL) else { return nil }
-            return RenderOutput.make(markdown, fileURL: fileURL)
+        request(.disk(fileURL))
+    }
+
+    /// Asks for a render with the current style, of `content` if given (else
+    /// of whatever is pending or shown).
+    private func request(_ content: Content?) {
+        if let content {
+            pending = content
+            pendingID += 1
+        }
+        needsRender = true
+        if let rendering {
+            rendering.cancel()   // it starts the next render as it ends
+        } else {
+            startRender()
         }
     }
 
-    private func schedule(_ render: @escaping @Sendable () -> RenderOutput?) {
-        guard rendering == nil else {
-            queued = render
-            rendering?.cancel()
-            return
-        }
-        rendering = Task {
-            defer { renderingFinished() }
-            guard let output = await Self.run(render), !Task.isCancelled else { return }
-            outline = output.rendered.outline
-            bodies = [.rendered: output.rendered.bodyHTML, .source: output.sourceHTML]
-            await display()
+    private func startRender() {
+        guard needsRender, let content = pending ?? current.map({ .text($0.markdown) }) else { return }
+        needsRender = false
+        let contentID = pendingID, style = style, fileURL = fileURL
+        rendering = Task { [weak self] in
+            let output = await Self.run {
+                let markdown: String
+                switch content {
+                case .text(let text):
+                    markdown = text
+                case .disk(let url):
+                    // If the file is gone or unreadable, keep showing what we have.
+                    guard let text = try? DocumentText.read(contentsOf: url) else { return nil }
+                    markdown = text
+                }
+                return RenderOutput.make(markdown, fileURL: fileURL, style: style)
+            }
+            guard let self else { return }
+            rendering = nil
+            if !Task.isCancelled {
+                if pendingID == contentID { pending = nil }
+                if let output { present(output) }
+            }
+            startRender()
         }
     }
 
-    private func renderingFinished() {
-        rendering = nil
-        if let next = queued {
-            queued = nil
-            schedule(next)
-        }
+    private func present(_ output: RenderOutput) {
+        let position = current == nil ? .top : view.position
+        current = output
+        outline = output.document.outline
+        display(at: position)
     }
 
     /// Runs the render off the main actor, as a child of the calling task so
@@ -163,98 +192,17 @@ final class ReaderModel {
         render()
     }
 
-    /// The first time, loads a page; afterwards swaps the content in place,
-    /// which keeps the scroll position and avoids a flash.
-    private func display() async {
-        guard let body = bodies[mode] else { return }
-        if pageLoaded, await replaceContent(with: body) { return }
-        await load(body)
-    }
-
-    private func load(_ bodyHTML: String) async {
-        pageLoaded = false
-        let html = MarkdownRenderer.page(body: bodyHTML, stylesheet: stylesheet, style: style)
-        do {
-            for try await _ in page.load(html: html) {}
-            pageLoaded = true
-            await applyStyle()   // in case it changed while loading
-        } catch {
-            // Superseded by a newer load, or the web process died; the next
-            // render starts over with a full load.
-        }
-    }
-
-    private func replaceContent(with bodyHTML: String) async -> Bool {
-        let replaced = try? await page.callJavaScript(
-            """
-            const main = document.getElementById(id);
-            if (!main) return false;
-            main.innerHTML = html;
-            return true;
-            """,
-            arguments: ["id": MarkdownRenderer.contentElementID, "html": bodyHTML], contentWorld: .defaultClient)
-        return replaced as? Bool == true
-    }
-
-    private func applyStyle() async {
-        _ = try? await page.callJavaScript(
-            """
-            const root = document.documentElement;
-            root.style.zoom = String(zoom);
-            root.dataset.theme = theme;
-            root.style.setProperty('--reader-font', font);
-            """,
-            arguments: [
-                "zoom": Preferences.clampedZoom(style.zoom),
-                "theme": style.theme.rawValue,
-                "font": style.font.cssFamily,
-            ],
-            contentWorld: .defaultClient)
-    }
-
-    private func scrollOffset() async -> Double {
-        let offset = try? await page.callJavaScript("return window.scrollY", contentWorld: .defaultClient)
-        return (offset as? NSNumber)?.doubleValue ?? 0
-    }
-
-    private func scroll(to offset: Double) async {
-        _ = try? await page.callJavaScript(
-            "window.scrollTo(0, y)", arguments: ["y": offset], contentWorld: .defaultClient)
-    }
-
-    static let bundledStylesheet: String = {
-        guard let url = Bundle.main.url(forResource: "reader", withExtension: "css"),
-              let css = try? String(contentsOf: url, encoding: .utf8)
-        else { return "" }
-        return css
-    }()
-}
-
-/// Allows exactly two navigations: loading our own generated page, and
-/// jumping to an anchor within it. A click on an `mdrd-open:` link is
-/// cancelled and its destination handed to `openLink`; everything else
-/// (drag-and-drop, redirects, …) is cancelled.
-struct NavigationGuard: WebPage.NavigationDeciding {
-    let openLink: @MainActor (URL) -> Void
-
-    func decidePolicy(
-        for action: WebPage.NavigationAction,
-        preferences: inout WebPage.NavigationPreferences
-    ) async -> WKNavigationActionPolicy {
-        preferences.allowsContentJavaScript = false
-        preferences.isLockdownModeEnabled = true
-        guard let url = action.request.url else { return .cancel }
-        let address = url.absoluteString
-        switch action.navigationType {
-        case .other where address == "about:blank":
-            return .allow
-        case .linkActivated where address.hasPrefix("about:blank#"):
-            return .allow
-        case .linkActivated:
-            if let target = LinkPolicy.target(fromPageHref: url) { openLink(target) }
-            return .cancel
-        default:
-            return .cancel
+    private func display(at position: ScrollPosition) {
+        guard let current else { return }
+        view.apply(Palette(style.theme), maxTextWidth: maxTextWidth)
+        switch mode {
+        case .rendered:
+            view.setSourceMode(false, lineStarts: [])
+            view.show(current.document.text, anchors: current.document.anchors, images: current.document.images,
+                      imageRoot: current.imageRoot, at: position)
+        case .source:
+            view.setSourceMode(true, lineStarts: current.source.lineStarts)
+            view.show(current.source.text, anchors: [:], images: [], at: position)
         }
     }
 }

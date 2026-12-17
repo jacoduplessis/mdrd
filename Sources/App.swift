@@ -1,7 +1,19 @@
 import AppKit
 import SwiftUI
 
+/// Opens documents in windows, or with `--pdf` converts one to PDF in the
+/// terminal (see PDFCommand) and exits.
 @main
+enum Main {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == PDFCommand.flag {
+            PDFCommand.run(Array(arguments.dropFirst()))
+        }
+        MarkdownReaderApp.main()
+    }
+}
+
 struct MarkdownReaderApp: App {
     init() {
         // The menu shows ⌘+, which AppKit only matches with Shift held. Most
@@ -28,19 +40,30 @@ struct MarkdownReaderApp: App {
     }
 }
 
+/// Actions on the frontmost document window, for the menus.
+struct DocumentActions {
+    let find: () -> Void
+    let print: () -> Void
+}
+
 extension FocusedValues {
-    @Entry var findNavigatorPresented: Binding<Bool>?
+    @Entry var documentActions: DocumentActions?
     @Entry var showsSource: Binding<Bool>?
 }
 
 struct FindCommands: Commands {
-    @FocusedValue(\.findNavigatorPresented) private var isFinding
+    @FocusedValue(\.documentActions) private var actions
 
     var body: some Commands {
         CommandGroup(after: .textEditing) {
-            Button("Find…") { isFinding?.wrappedValue = true }
+            Button("Find…") { actions?.find() }
                 .keyboardShortcut("f")
-                .disabled(isFinding == nil)
+                .disabled(actions == nil)
+        }
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { actions?.print() }
+                .keyboardShortcut("p")
+                .disabled(actions == nil)
         }
     }
 }

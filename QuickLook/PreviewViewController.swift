@@ -8,11 +8,8 @@ import QuickLookUI
 /// a preview starts no helper processes. Nothing in the preview is clickable.
 @objc(MDRDPreviewViewController)
 final class PreviewViewController: NSViewController, QLPreviewingController {
-    static let maxTextWidth: CGFloat = 760
-    static let margin: CGFloat = 28
-
     private let scrollView = NSScrollView()
-    private let textView = NSTextView(usingTextLayoutManager: false)   // TextKit 1: tables and text blocks
+    private let textView = CenteredTextView(usingTextLayoutManager: false)   // TextKit 1: tables and text blocks
 
     override func loadView() {
         textView.isEditable = false
@@ -37,16 +34,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         view = scrollView
     }
 
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        // Keep lines a readable length in wide windows, like the app does.
-        let width = scrollView.contentSize.width
-        let side = max(Self.margin, (width - Self.maxTextWidth) / 2)
-        if textView.textContainerInset.width != side {
-            textView.textContainerInset = NSSize(width: side, height: Self.margin)
-        }
-    }
-
     nonisolated func preparePreviewOfFile(at url: URL) async throws {
         await show(url)
     }
@@ -56,7 +43,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         let content: NSAttributedString
         do {
             let markdown = try DocumentText.read(contentsOf: url)
-            content = AttributedRenderer.render(markdown, documentURL: url)
+            content = AttributedRenderer.render(markdown, documentURL: url)?.text ?? NSAttributedString()
         } catch {
             let message = (error as? CocoaError)?.code == .fileReadTooLarge
                 ? "This file is too large to preview (the limit is \(DocumentText.maxBytes >> 20) MB)."

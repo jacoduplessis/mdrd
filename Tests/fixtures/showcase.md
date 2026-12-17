@@ -31,7 +31,7 @@ A separate list can start at any number:
 6. And continues
 
 - [x] Write the renderer
-- [x] Lock down the web view
+- [x] Lock down the renderer
 - [ ] Take over the world
 
 ## Quotes

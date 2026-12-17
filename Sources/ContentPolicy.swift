@@ -5,10 +5,10 @@ import Foundation
 // an unexpected app, and an image must never cause a network request or read a
 // file that is not a plain image.
 //
-// The page never contains real file or web URLs. Links point at `mdrd-open:`
-// and local images at `mdrd-image:`, two private schemes only this app
-// handles. WebKit therefore never navigates to, preconnects to, or reads
-// anything by itself; the app decides, using the functions below.
+// Rendered text never carries a real URL: a link's value is an opaque
+// `mdrd-open:` URL that only the app's click handler decodes and re-checks.
+// Images are never decoded by the app; `ImageLoader` hands checked files to
+// macOS's sandboxed thumbnail service.
 
 /// What a link in a document points to, and therefore what clicking it may do.
 enum LinkTarget: Equatable, Sendable {
@@ -64,10 +64,14 @@ enum LinkPolicy {
     }
 
     /// The absolute path of a file URL, or nil for forms like `file:etc/hosts`
-    /// that have no absolute path.
+    /// that have no absolute path, and for paths with control characters: an
+    /// encoded NUL (`secret.txt%00.png`) would make the path that is checked
+    /// differ from the one the system opens.
     static func absolutePath(of fileURL: URL) -> String? {
         let path = fileURL.path(percentEncoded: false)
-        return path.hasPrefix("/") ? path : nil
+        guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else { return nil }
+        return path
     }
 
     private static func local(_ url: URL) -> LinkTarget? {
@@ -78,13 +82,14 @@ enum LinkPolicy {
         return markdownExtensions.contains(file.pathExtension.lowercased()) ? .markdown(file) : .localFile(file)
     }
 
-    /// The `href` written into the page for a link that leaves the page.
-    static func pageHref(for target: URL) -> String {
+    /// The opaque `.link` value the reader stores for a link: only the app's
+    /// click handler decodes it (see `target(fromOpaqueLink:)`).
+    static func opaqueLink(for target: URL) -> String {
         openScheme + ":" + (target.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
     }
 
-    /// Recovers the original URL from a clicked `pageHref`, or nil.
-    static func target(fromPageHref url: URL) -> URL? {
+    /// Recovers the original URL from an `opaqueLink` value, or nil.
+    static func target(fromOpaqueLink url: URL) -> URL? {
         let raw = url.absoluteString
         guard url.scheme == openScheme,
               let decoded = raw.dropFirst(openScheme.count + 1).removingPercentEncoding
@@ -94,8 +99,8 @@ enum LinkPolicy {
 }
 
 /// How an image will be shown.
-enum ImageReference: Equatable, Sendable {
-    /// A local file, served to the page through `LocalImageHandler`.
+enum ImageReference: Hashable, Sendable {
+    /// A local image file (not yet checked on disk; see `ImagePolicy.checkedFile`).
     case local(URL)
     /// An inline `data:` image from the document itself, already validated.
     case inline(String)
@@ -106,16 +111,18 @@ enum ImageReference: Equatable, Sendable {
 }
 
 enum ImagePolicy {
-    static let scheme = "mdrd-image"
     static let maxImageBytes = 25 << 20
 
-    /// Formats that WebKit decodes with Lockdown Mode on, by file extension.
-    /// Nothing else is read.
-    static let mimeTypes: [String: String] = [
-        "png": "image/png", "gif": "image/gif", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-        "webp": "image/webp", "svg": "image/svg+xml",
+    /// Image formats shown, by file extension (all decoded by macOS's
+    /// sandboxed thumbnail service). Nothing else is used.
+    static let extensions: Set<String> = [
+        "png", "gif", "jpg", "jpeg", "webp", "svg", "heic", "heif", "tif", "tiff", "bmp",
     ]
-    private static let allowedMIMETypes = Set(mimeTypes.values)
+    /// Inline `data:` image types and the file extension each is decoded as.
+    static let dataTypes: [String: String] = [
+        "image/png": "png", "image/gif": "gif", "image/jpeg": "jpg", "image/webp": "webp",
+        "image/svg+xml": "svg", "image/heic": "heic", "image/tiff": "tiff", "image/bmp": "bmp",
+    ]
 
     /// Decides how an image reference is shown. Does not touch the file system.
     static func reference(for url: URL, documentDirectory: URL?) -> ImageReference {
@@ -138,47 +145,59 @@ enum ImagePolicy {
             return .unavailable("Blocked image source")
         }
         guard let path = LinkPolicy.absolutePath(of: fileURL) else { return .unavailable("Blocked image source") }
-        let name = (path as NSString).lastPathComponent
-        guard mimeTypes[(path as NSString).pathExtension.lowercased()] != nil else {
-            return .unavailable("Not a supported image file: \(name)")
+        let file = URL(filePath: path, directoryHint: .notDirectory).standardized   // syntactic only
+        guard extensions.contains(file.pathExtension.lowercased()) else {
+            return .unavailable("Not a supported image file: \(file.lastPathComponent)")
         }
-        var components = URLComponents()
-        components.scheme = scheme
-        // Purely syntactic clean-up of "." and ".." (no file system access).
-        components.path = URL(filePath: path, directoryHint: .notDirectory).standardized.path(percentEncoded: false)
-        guard let pageURL = components.url else { return .unavailable("Blocked image source") }
-        return .local(pageURL)
+        return .local(file)
     }
 
-    /// Reads an image for the page. Called when WebKit requests an
-    /// `mdrd-image:` URL; re-checks everything, since this is the gate.
-    static func load(_ url: URL) throws -> (data: Data, mimeType: String) {
-        guard url.scheme == scheme else { throw CocoaError(.fileReadUnsupportedScheme) }
-        let path = url.path(percentEncoded: false)
-        guard path.hasPrefix("/"), mimeTypes[(path as NSString).pathExtension.lowercased()] != nil else {
+    /// The folder a document's images must be in (resolved): the Git
+    /// repository it belongs to, so that `../images/x.png` works from a docs
+    /// folder, or else the document's own folder. A downloaded file cannot
+    /// show pictures from elsewhere on the Mac, or make macOS ask for access
+    /// to Documents or Desktop on its behalf.
+    static func imageRoot(for documentURL: URL) -> String? {
+        guard let resolved = realpath(documentURL.deletingLastPathComponent().path(percentEncoded: false), nil) else { return nil }
+        defer { free(resolved) }
+        let folder = String(cString: resolved)
+        var candidate = folder
+        while candidate != "/", !candidate.isEmpty {
+            var info = stat()
+            if lstat(candidate + "/.git", &info) == 0 { return candidate }
+            candidate = (candidate as NSString).deletingLastPathComponent
+        }
+        return folder
+    }
+
+    /// Checks a local image right before it is handed to the thumbnail
+    /// service: the real file (after resolving symlinks) must be inside
+    /// `root` (see `imageRoot`), have an image extension, be a regular file
+    /// and not be too large. Never reads it.
+    ///
+    /// The path is resolved with `realpath` and every check runs on that exact
+    /// C string, which also becomes the returned URL: what is checked is what
+    /// is opened.
+    static func checkedFile(_ url: URL, within root: String?) throws -> URL {
+        guard let path = LinkPolicy.absolutePath(of: url),
+              extensions.contains((path as NSString).pathExtension.lowercased())
+        else { throw CocoaError(.fileReadUnsupportedScheme) }
+        // "photo.png -> ~/.ssh/id_rsa" must not be used.
+        guard let resolved = realpath(path, nil) else { throw CocoaError(.fileReadNoSuchFile) }
+        defer { free(resolved) }
+        let resolvedPath = String(cString: resolved)
+        guard let root, resolvedPath.hasPrefix(root == "/" ? "/" : root + "/") else { throw CocoaError(.fileReadNoPermission) }
+        guard extensions.contains((resolvedPath as NSString).pathExtension.lowercased()) else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
-        // Resolve symlinks so the extension check applies to the real file:
-        // "photo.png -> ~/.ssh/id_rsa" must not be read.
-        let resolved = (path as NSString).resolvingSymlinksInPath
-        guard let mime = mimeTypes[(resolved as NSString).pathExtension.lowercased()] else {
-            throw CocoaError(.fileReadUnsupportedScheme)
-        }
-        // Open without following symlinks and without blocking (a FIFO named
-        // "x.png" would otherwise hang), then check what was actually opened.
-        let fd = open(resolved, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw CocoaError(.fileReadCorruptFile) }
-        guard Int(info.st_size) <= maxImageBytes,
-              let data = try handle.read(upToCount: maxImageBytes + 1), data.count <= maxImageBytes
-        else { throw CocoaError(.fileReadTooLarge) }
-        return (data, mime)
+        guard lstat(resolved, &info) == 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        guard (info.st_mode & S_IFMT) == S_IFREG else { throw CocoaError(.fileReadCorruptFile) }
+        guard Int(info.st_size) <= maxImageBytes else { throw CocoaError(.fileReadTooLarge) }
+        return URL(fileURLWithFileSystemRepresentation: resolved, isDirectory: false, relativeTo: nil)
     }
 
-    /// Accepts only `data:<allowed image type>;base64,<base64>`. The result
-    /// contains only characters that are safe inside an HTML attribute.
+    /// Accepts only `data:<allowed image type>;base64,<base64>`.
     static func validatedDataURI(_ raw: String) -> String? {
         guard raw.utf8.count <= maxImageBytes / 3 * 4 + 64 else { return nil }
         let body = raw.dropFirst("data:".count)
@@ -186,7 +205,7 @@ enum ImagePolicy {
         let header = body[..<comma].lowercased()
         guard header.hasSuffix(";base64") else { return nil }
         let mime = String(header.dropLast(";base64".count))
-        guard allowedMIMETypes.contains(mime) else { return nil }
+        guard dataTypes[mime] != nil else { return nil }
         let payload = body[body.index(after: comma)...]
         let isBase64 = payload.utf8.allSatisfy { byte in
             switch byte {
@@ -198,5 +217,15 @@ enum ImagePolicy {
             }
         }
         return isBase64 ? "data:\(mime);base64,\(payload)" : nil
+    }
+
+    /// The bytes and file extension of a validated data URI (not decoded as an image).
+    static func inlineData(_ dataURI: String) -> (data: Data, fileExtension: String)? {
+        guard let comma = dataURI.firstIndex(of: ",") else { return nil }
+        let mime = String(dataURI.dropFirst("data:".count)[..<comma].dropLast(";base64".count)).lowercased()
+        guard let fileExtension = dataTypes[mime],
+              let data = Data(base64Encoded: String(dataURI[dataURI.index(after: comma)...]))
+        else { return nil }
+        return (data, fileExtension)
     }
 }

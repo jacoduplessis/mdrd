@@ -2,7 +2,7 @@
 # Builds Markdown Reader with swiftc. No Xcode project, no dependencies.
 #
 #   ./build.sh            build build/Markdown Reader.app (with its Quick Look extension)
-#   ./build.sh test       run the renderer, security, WebKit and Quick Look tests
+#   ./build.sh test       run the renderer, security, reader and Quick Look tests
 #   ./build.sh install    test, build, copy to ~/Applications, make it the default
 #                         app for .md files and enable its Quick Look preview
 #   ./build.sh clean      remove build/
@@ -20,7 +20,9 @@ INSTALL_DIR="$HOME/Applications"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 SWIFTC=(xcrun swiftc -target "$(uname -m)-apple-macos$MIN_MACOS" -swift-version 6 -O)
 # Sources shared by the app and the Quick Look extension (Foundation/AppKit only).
-QL_SOURCES=(QuickLook/*.swift Sources/ContentPolicy.swift Sources/DocumentText.swift)
+SHARED_SOURCES=(Sources/AttributedRenderer.swift Sources/ContentPolicy.swift Sources/DocumentText.swift
+    Sources/Preferences.swift Sources/Theme.swift)
+QL_SOURCES=(QuickLook/*.swift "${SHARED_SOURCES[@]}")
 
 step() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
@@ -51,7 +53,6 @@ build_app() {
     mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
     "${SWIFTC[@]}" -parse-as-library -o "$APP/Contents/MacOS/$EXECUTABLE" Sources/*.swift
     cp Info.plist "$APP/Contents/Info.plist"
-    cp Resources/* "$APP/Contents/Resources/"
     cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/"
     build_quicklook
     step "Signing (ad hoc, hardened runtime)"
@@ -75,13 +76,12 @@ build_quicklook() {
 run_tests() {
     mkdir -p "$BUILD"
     step "Running renderer and security tests"
-    "${SWIFTC[@]}" -parse-as-library -o "$BUILD/renderer-tests" \
-        Sources/MarkdownRenderer.swift Sources/ContentPolicy.swift Sources/Preferences.swift Tests/RendererTests.swift
+    "${SWIFTC[@]}" -parse-as-library -o "$BUILD/renderer-tests" "${SHARED_SOURCES[@]}" Tests/RendererTests.swift
     "$BUILD/renderer-tests" Tests/fixtures
-    step "Running WebKit tests (headless)"
-    "${SWIFTC[@]}" -parse-as-library -o "$BUILD/webkit-tests" \
-        $(ls Sources/*.swift | grep -vE '/(App|ReaderView|AppearancePanel)\.swift$') Tests/WebKitTests.swift
-    "$BUILD/webkit-tests"
+    step "Running reader tests (headless)"
+    "${SWIFTC[@]}" -parse-as-library -o "$BUILD/reader-tests" \
+        $(ls Sources/*.swift | grep -vE '/(App|ReaderView|AppearancePanel)\.swift$') Tests/ReaderTests.swift
+    "$BUILD/reader-tests" Tests/fixtures
     step "Running Quick Look preview tests"
     "${SWIFTC[@]}" -parse-as-library -o "$BUILD/quicklook-tests" "${QL_SOURCES[@]}" Tests/QuickLookTests.swift
     "$BUILD/quicklook-tests" Tests/fixtures

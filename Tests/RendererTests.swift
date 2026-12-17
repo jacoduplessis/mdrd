@@ -1,12 +1,10 @@
-import Foundation
+import AppKit
 
 // Renderer and content-policy tests. Run with `./build.sh test`.
 //
-// Besides targeted cases, every rendered fixture is checked against the
-// properties the security model relies on: only allow-listed tags and
-// attributes appear, every link goes to an in-page anchor or the app's own
-// `mdrd-open:` scheme, and every image is a validated data: URI or the app's
-// own `mdrd-image:` scheme.
+// Security properties checked on every fixture: in the preview nothing is
+// clickable and nothing is loaded; in the reader every link value is an opaque
+// `mdrd-open:` URL, and images are empty attachments for ImageLoader to fill.
 
 @main
 @MainActor
@@ -20,66 +18,35 @@ struct RendererTests {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
 
-        testEscaping()
-        testInlineTags()
-        testLinks(in: scratch)
-        try testImages(in: scratch)
-        testStructure()
-        testRobustness()
-        testPage()
-        testSource()
+        testLinkPolicy(in: scratch)
+        try testImagePolicy(in: scratch)
         for name in ["hostile.md", "showcase.md"] {
             let url = fixtures.appending(path: name)
             let markdown = try String(contentsOf: url, encoding: .utf8)
-            assertSafe(render(markdown, at: url), name)
-            assertSafe(MarkdownRenderer.sourceHTML(markdown), "\(name) source view")
+            assertPreviewInert(render(markdown, at: url), name)
+            assertReaderLinksOpaque(render(markdown, at: url, mode: .reader), name)
+            assertPrintLinksExternal(render(markdown, at: url, mode: .print), name)
         }
+        testHostile(fixtures)
+        testStructure()
+        testTables()
+        testInline()
+        testReaderMode(in: scratch)
+        testPrintMode(in: scratch)
+        testLinkWarnings()
+        testOutline()
+        testOptions()
+        testSource()
+        testRobustness()
 
         print(failures == 0 ? "\nAll renderer tests passed." : "\n\(failures) renderer test(s) FAILED.")
         exit(failures == 0 ? 0 : 1)
     }
 
-    // MARK: Cases
+    // MARK: Policy
 
-    static func testEscaping() {
-        let html = render("""
-            <script>alert(1)</script>
-
-            Text <img src=x onerror=alert(1)> and <span onclick="x()">span</span>.
-
-            <b>bold</b> <KBD>K</KBD> a<br>b <b onclick=x>attr</b> <sub>unclosed
-
-            ```html
-            </code></pre><script>alert(1)</script>
-            ```
-
-            `<script>` and <!-- hidden comment -->
-
-            <!-- block comment -->
-            """)
-        check(!html.contains("<script"), "script tags are escaped")
-        check(!html.contains("<img src=x"), "inline <img> is escaped")
-        check(!html.contains("<span onclick"), "attributes in inline HTML are escaped")
-        check(html.contains("<b>bold</b>") && html.contains("<kbd>K</kbd>") && html.contains("a<br>b"),
-              "attribute-less inline tags are allowed")
-        check(html.contains("&lt;b onclick=x&gt;"), "allowed tag with attributes is escaped")
-        check(html.contains("<sub>unclosed</sub></p>"), "unclosed inline tag is closed at end of block")
-        check(html.contains("&lt;/code&gt;&lt;/pre&gt;&lt;script&gt;"), "code block content is escaped")
-        check(!html.contains("hidden comment") && !html.contains("block comment"), "HTML comments are hidden")
-    }
-
-    static func testInlineTags() {
-        check(render("x <br><br> y").contains("x <br><br> y"), "adjacent <br><br> both allowed")
-        let keys = render("<kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd> then text")
-        check(keys.contains("<kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd> then text</p>"), "nested <kbd> stays balanced")
-        check(render("H<sub><i>2</i></sub>O").contains("H<sub><i>2</i></sub>O"), "adjacent <sub><i> allowed")
-        let mixed = render("a <b><img src=x> b")
-        check(mixed.contains("&lt;img src=x&gt;") && !mixed.contains("<img"), "a bad tag next to a good one is escaped")
-    }
-
-    static func testLinks(in directory: URL) {
-        let document = directory.appending(path: "doc.md")
-        let directoryURL = document.deletingLastPathComponent()
+    static func testLinkPolicy(in directory: URL) {
+        let directoryURL = directory
         func target(_ raw: String) -> LinkTarget {
             LinkPolicy.classify(URL(string: raw)!, documentDirectory: directoryURL)
         }
@@ -88,161 +55,338 @@ struct RendererTests {
         check(target("mailto:a@example.com") == .external(URL(string: "mailto:a@example.com")!), "mailto is external")
         check(target("#intro") == .anchor("intro"), "fragment is an in-page anchor")
         check(target("other.md#part") == .markdown(URL(filePath: directoryURL.path + "/other.md")), "relative .md opens in reader")
-        check(target("../up/notes.markdown") == .markdown(URL(filePath: directoryURL.deletingLastPathComponent().path + "/up/notes.markdown").standardized),
-              "parent-relative .markdown resolves")
         check(target("file:///System/Applications/Calculator.app") == .localFile(URL(filePath: "/System/Applications/Calculator.app")),
               "app bundle link is reveal-only")
         check(target("run.command") == .localFile(URL(filePath: directoryURL.path + "/run.command")), "script link is reveal-only")
+        for nul in ["secret.txt%00.md", "file:///etc/passwd%00.md", "a%0Ab.md"] {
+            if case .blocked = target(nul) { check(true, "control character in a link path is blocked: \(nul)") }
+            else { check(false, "control character in a link path is blocked: \(nul) → \(target(nul))") }
+        }
         for blocked in ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html;base64,PHA+", "vbscript:x",
                         "smb://host/share", "afp://host/share", "ssh://host", "x-apple.systempreferences:x",
                         "file://evil.example.com/share/x.md", "//evil.example.com/x", "about:blank", "https:///nohost",
-                        "file:etc/hosts", "mdrd-open:x", "mdrd-image:/etc/passwd"] {
+                        "file:etc/hosts", "mdrd-open:x"] {
             if case .blocked = target(blocked) { check(true, "blocked: \(blocked)") } else { check(false, "blocked: \(blocked)") }
         }
         check(LinkPolicy.classify(URL(string: "other.md")!, documentDirectory: nil) == .blocked("other.md"),
               "relative link without a document is blocked")
-
         let original = URL(string: "https://example.com/a b?q=\"x\"&y=<1>#frag")!
-        let href = LinkPolicy.pageHref(for: original)
+        let href = LinkPolicy.opaqueLink(for: original)
         check(href.hasPrefix("mdrd-open:") && href.dropFirst(10).allSatisfy { $0.isLetter || $0.isNumber || $0 == "%" },
-              "page href is opaque and attribute-safe")
-        check(LinkPolicy.target(fromPageHref: URL(string: href)!) == original, "page href round-trips")
-        check(LinkPolicy.target(fromPageHref: URL(string: "https://example.com")!) == nil, "only mdrd-open: hrefs are decoded")
-
-        let html = render("[a](javascript:alert(1)) [b](https://example.com/\"x) [c](other.md) [d](#top)", at: document)
-        check(!html.contains("href=\"javascript") && html.contains("title=\"Blocked link: javascript:alert(1)\""),
-              "javascript link has no href; tooltip shows what was blocked")
-        check(html.contains("class=\"blocked-link\""), "blocked link rendered inert")
-        check(!html.contains("href=\"https:") && !html.contains("href=\"file:"), "no real URLs in hrefs")
-        check(html.contains("title=\"\(directoryURL.path)/other.md\""), "local link shows its path on hover")
-        check(html.contains("href=\"#top\""), "anchor link kept")
+              "link value is opaque")
+        check(LinkPolicy.target(fromOpaqueLink: URL(string: href)!) == original, "link value round-trips")
+        check(LinkPolicy.target(fromOpaqueLink: URL(string: "https://example.com")!) == nil, "only mdrd-open: values are decoded")
     }
 
-    static func testImages(in directory: URL) throws {
+    static func testImagePolicy(in directory: URL) throws {
         let fm = FileManager.default
-        // 1×1 transparent PNG.
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")!
         try png.write(to: directory.appending(path: "dot.png"))
         try Data("secret".utf8).write(to: directory.appending(path: "secret.txt"))
-        try? fm.removeItem(at: directory.appending(path: "link.png"))
         try fm.createSymbolicLink(at: directory.appending(path: "link.png"), withDestinationURL: directory.appending(path: "secret.txt"))
-        try? fm.removeItem(at: directory.appending(path: "good-link.png"))
         try fm.createSymbolicLink(at: directory.appending(path: "good-link.png"), withDestinationURL: directory.appending(path: "dot.png"))
         check(mkfifo(directory.appending(path: "pipe.png").path, 0o600) == 0, "test setup: create FIFO")
         try fm.createDirectory(at: directory.appending(path: "folder.png"), withIntermediateDirectories: true)
 
-        let document = directory.appending(path: "doc.md")
         func reference(_ raw: String) -> ImageReference {
-            ImagePolicy.reference(for: URL(string: raw)!, documentDirectory: directoryURL(document))
+            ImagePolicy.reference(for: URL(string: raw)!, documentDirectory: directory)
         }
-        func loads(_ name: String) -> Bool {
+        func usable(_ name: String) -> Bool {
             guard case .local(let url) = reference(name) else { return false }
-            return (try? ImagePolicy.load(url)) != nil
+            return (try? ImagePolicy.checkedFile(url, within: realPath(directory))) != nil
         }
-
-        // Rendering never reads files; the scheme handler does, with all checks.
-        check(render("![alt](dot.png)", at: document).contains("<img src=\"mdrd-image:\(directory.path)/dot.png\" alt=\"alt\" loading=\"lazy\">"),
-              "local image becomes an mdrd-image: URL")
-        check(loads("dot.png"), "local PNG loads")
-        check((try? ImagePolicy.load(URL(string: "mdrd-image:\(directory.path)/dot.png")!))?.mimeType == "image/png", "PNG MIME type")
-        check(loads("good-link.png"), "symlink to an image loads")
-        check(!loads("link.png"), "symlink to a non-image is refused")
-        if case .unavailable = reference("secret.txt") { check(true, "non-image extension is refused") } else { check(false, "non-image extension is refused") }
-        if case .unavailable = reference("/etc/passwd") { check(true, "/etc/passwd is refused") } else { check(false, "/etc/passwd is refused") }
+        check(reference("dot.png") == .local(URL(filePath: directory.path + "/dot.png")), "local image resolves without touching the disk")
+        check(usable("dot.png"), "regular PNG is allowed")
+        check(usable("good-link.png"), "symlink to an image is allowed")
+        check(!usable("link.png"), "symlink to a non-image is refused")
         let start = Date()
-        check(!loads("pipe.png"), "FIFO is refused")
+        check(!usable("pipe.png"), "FIFO is refused")
         check(Date().timeIntervalSince(start) < 1, "FIFO does not block")
-        check(!loads("folder.png"), "directory is refused")
-        check(!loads("missing.png"), "missing image is refused")
-        check((try? ImagePolicy.load(URL(string: "https://example.com/x.png")!)) == nil, "handler refuses other schemes")
-        if case .unavailable = reference("x.heic") { check(true, "formats Lockdown Mode cannot decode are refused") } else { check(false, "formats Lockdown Mode cannot decode are refused") }
+        check(!usable("folder.png"), "directory is refused")
+        check(!usable("missing.png"), "missing file is refused")
+        for nul in ["secret.txt%00.png", "secret.txt%00/x.png", directory.path + "/secret.txt%00.png", "dot.png%0A.png"] {
+            check(!usable(nul), "control character in the path is refused: \(nul.suffix(20))")
+        }
+        check((try? ImagePolicy.checkedFile(URL(filePath: directory.path + "/secret.txt\u{0}.png"), within: "/")) == nil,
+              "checkedFile refuses an embedded NUL")
 
-        let repeated = render(String(repeating: "![a](/System/Library/CoreServices/DefaultDesktop.heic) ![b](big.png)\n", count: 20), at: document)
-        check(repeated.utf8.count < 8_000, "repeated image references stay small (\(repeated.utf8.count) bytes)")
+        // Images come only from the document's folder, or its Git repository.
+        let fm2 = FileManager.default
+        try fm2.createDirectory(at: directory.appending(path: "repo/.git"), withIntermediateDirectories: true)
+        try fm2.createDirectory(at: directory.appending(path: "repo/docs"), withIntermediateDirectories: true)
+        try fm2.createDirectory(at: directory.appending(path: "plain/sub"), withIntermediateDirectories: true)
+        check(ImagePolicy.imageRoot(for: directory.appending(path: "repo/docs/guide.md")) == realPath(directory.appending(path: "repo")),
+              "a document in a Git repository may use the repository's images")
+        check(ImagePolicy.imageRoot(for: directory.appending(path: "plain/sub/notes.md")) == realPath(directory.appending(path: "plain/sub")),
+              "a document outside a repository may use only its own folder")
+        let dotFile = directory.appending(path: "dot.png")
+        check((try? ImagePolicy.checkedFile(dotFile, within: realPath(directory.appending(path: "plain/sub")))) == nil,
+              "an image outside the document's folder is refused")
+        check((try? ImagePolicy.checkedFile(dotFile, within: realPath(directory))) != nil, "an image inside it is allowed")
+        check((try? ImagePolicy.checkedFile(dotFile, within: nil)) == nil, "without a document folder no local image is allowed")
+        for refused in ["secret.txt", "/etc/passwd", "x.pdf", "javascript:alert(1)", "//host/x.png", "file://host/x.png"] {
+            if case .unavailable = reference(refused) { check(true, "refused: \(refused)") } else { check(false, "refused: \(refused)") }
+        }
+        check(reference("https://example.com/pixel.gif") == .remote(URL(string: "https://example.com/pixel.gif")!), "remote image is never loaded")
+        let dataURI = "data:image/png;base64,\(png.base64EncodedString())"
+        check(reference(dataURI) == .inline(dataURI), "inline PNG data URI is allowed")
+        check(ImagePolicy.inlineData(dataURI)?.data == png && ImagePolicy.inlineData(dataURI)?.fileExtension == "png", "inline data decodes to bytes")
+        for refused in ["data:text/html;base64,PHNjcmlwdD4=", "data:image/svg+xml,<svg onload=alert(1)>"] {
+            if case .unavailable = reference(refused) { check(true, "refused: \(refused.prefix(24))") } else { check(false, "refused: \(refused.prefix(24))") }
+        }
+    }
 
-        let remote = render("![alt](https://example.com/pixel.gif)", at: document)
-        check(!remote.contains("<img") && remote.contains("class=\"image-placeholder\" href=\"mdrd-open:"),
-              "remote image becomes a placeholder link")
-        check(render("![](x.png) ![](https://example.com/y.png)", at: document).contains(">image</a>")
-              && !render("![](https://example.com/y.png)", at: document).contains("\u{FFFC}"), "empty alt text shows \"image\"")
-        let badge = render("[![build](https://example.com/badge.svg)](https://example.com/ci)", at: document)
-        check(!badge.contains("<a class=\"image-placeholder\""), "placeholder inside a link is not a nested <a>")
+    // MARK: Rendering
 
-        check(render("![alt](data:image/png;base64,\(png.base64EncodedString()))").contains("<img src=\"data:image/png;base64,"),
-              "inline PNG data URI is allowed")
-        check(!render("![alt](data:text/html;base64,PHNjcmlwdD4=)").contains("<img"), "data:text/html is refused")
-        check(!render("![alt](data:image/svg+xml,<svg onload=alert(1)>)").contains("<img"), "non-base64 data URI is refused")
-        check(!render("![alt](javascript:alert(1))").contains("<img"), "javascript: image is refused")
+    static func testHostile(_ fixtures: URL) {
+        let url = fixtures.appending(path: "hostile.md")
+        let markdown = try! String(contentsOf: url, encoding: .utf8)
+        let preview = render(markdown, at: url)
+        check(preview.string.contains("<script>document.body.innerHTML = \"PWNED\"</script>"), "raw HTML is shown as text")
+        let tips = toolTips(preview)
+        check(tips.contains("Blocked link: javascript:alert(document.cookie)"), "blocked link explains itself")
+        check(tips.contains { $0.hasPrefix("Remote image (not loaded): https://example.com/pixel.gif") }, "remote image is a placeholder")
+        let reader = AttributedRenderer.render(markdown, documentURL: url, options: RenderOptions(mode: .reader))!
+        check(!reader.images.isEmpty && reader.images.allSatisfy {
+            if case .local = $0.source { return true }
+            if case .inline = $0.source { return true }
+            return false
+        }, "reader image slots are only local files or validated inline data")
     }
 
     static func testStructure() {
-        let html = render("""
-            # Hello, World!
-            # Hello, World!
-            ## Ünïcode *Title*
-            ### hello-world-1
-            # Content
+        let text = render("""
+            # Title
 
-            3. three
-            4. four
+            Para with **bold**, *italic* and `code`.
 
-            - [ ] open task
-            - [x] done task
-            - plain
+            - one
+              - nested
+            - [x] done
+            - [ ] open
             - `[x] code span`
 
+            5. five
+            6. six
+
+            > quoted
+
+            ```swift
+            let x = 1
+            ```
+
+            ---
+
+            ###### Small heading
+            """)
+        let string = text.string
+        check(font(text, of: "Title")?.pointSize == 26, "H1 is large")
+        check(font(text, of: "bold").map { $0.fontDescriptor.symbolicTraits.contains(.bold) } == true, "bold")
+        check(font(text, of: "italic").map { $0.fontDescriptor.symbolicTraits.contains(.italic) } == true, "italic")
+        check(font(text, of: "code")?.isFixedPitch == true, "code span is monospaced")
+        check(string.contains("•\tone") && string.contains("◦\tnested"), "bullets by depth")
+        check(string.contains("☑\tdone") && string.contains("☐\topen") && !string.contains("[x] done"), "task boxes replace markers")
+        check(string.contains("•\t[x] code span"), "code span starting with [x] is not a task")
+        check(render("- - x").string.contains("•\t◦\tx"), "an item starting with a nested list keeps both bullets")
+        check(render("1. - a").string.contains("1.\t◦\ta"), "a numbered item starting with a nested list keeps its number")
+        let orderedTask = render("1. [ ] task\n2. [x] done").string
+        check(orderedTask.contains("1.\t☐ task") && orderedTask.contains("2.\t☑ done") && !orderedTask.contains("[ ]"),
+              "a numbered task keeps its number and its box")
+        check(string.contains("5.\tfive") && string.contains("6.\tsix"), "ordered list keeps its numbers")
+        check(paragraphStyle(text, of: "open")?.paragraphSpacing == 4 && paragraphStyle(text, of: "code span")?.paragraphSpacing == 10,
+              "space after a list, tight items within it")
+        check(attribute(.foregroundColor, in: text, of: "quoted") as? NSColor == .secondaryLabelColor, "quote is muted")
+        check(paragraphStyle(text, of: "quoted")?.textBlocks.isEmpty == false, "quote has a bar")
+        check(font(text, of: "let x = 1")?.isFixedPitch == true, "code block is monospaced")
+        check(paragraphStyle(text, of: "let x = 1")?.textBlocks.first is FilledTextBlock, "code block is boxed")
+        check(attribute(.foregroundColor, in: text, of: "Small heading") as? NSColor == .secondaryLabelColor, "H6 is muted")
+    }
+
+    static func testTables() {
+        let text = render("""
             | a | b | c |
             |:--|:-:|--:|
             | 1 |   | 3 |
             |   | 5 |
-
-            line one\\
-            line two
             """)
-        check(html.contains("<h1 id=\"hello-world\">") && html.contains("<h1 id=\"hello-world-1\">"), "duplicate headings get unique ids")
-        check(html.contains("<h2 id=\"ünïcode-title\">"), "unicode slug")
-        check(html.contains("<h3 id=\"hello-world-1-1\">"), "slug collision with literal heading text")
-        check(html.contains("<h1 id=\"content\">") && MarkdownRenderer.contentElementID != "content",
-              "heading ids cannot collide with the content element")
-        check(html.contains("<ol start=\"3\">"), "ordered list keeps its start number")
-        check(html.contains("<li class=\"task\"><p><span class=\"task-box\" title=\"Not done\"></span>open task</p>"), "open task")
-        check(html.contains("<span class=\"task-box checked\" title=\"Done\"></span>done task"), "done task")
-        check(html.contains("<li><p><code>[x] code span</code></p></li>"), "code span starting with [x] is not a task")
-        check(html.matches(of: /<th[ >]/).count == 3, "three header cells")
-        check(html.matches(of: /<td[ >]/).count == 6, "empty cells are padded")
-        check(html.contains("<th class=\"align-center\">b</th>") && html.contains("<td class=\"align-right\">3</td>"), "column alignment")
-        check(html.contains("line one<br>"), "hard line break")
+        var cells: [Int: Set<Int>] = [:]
+        var table: NSTextTable?
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            guard let style = value as? NSParagraphStyle else { return }
+            for case let cell as NSTextTableBlock in style.textBlocks {
+                cells[cell.startingRow, default: []].insert(cell.startingColumn)
+                table = cell.table
+            }
+        }
+        check(table?.numberOfColumns == 3, "table has 3 columns")
+        check(cells == [0: [0, 1, 2], 1: [0, 1, 2], 2: [0, 1, 2]], "every row has every cell (got \(cells))")
+        check(paragraphStyle(text, of: "b")?.alignment == .center && paragraphStyle(text, of: "3")?.alignment == .right, "column alignment")
+        check(font(text, of: "a").map { $0.fontDescriptor.symbolicTraits.contains(.bold) } == true, "header is bold")
+    }
 
-        let outline = MarkdownRenderer.render("# A\n\ntext\n\n## B `code`\n\n### C\n\n# \(String(repeating: "x", count: 500))", documentURL: nil)!.outline
-        check(outline.prefix(3).map(\.title) == ["A", "B code", "C"] && outline.prefix(3).map(\.level) == [1, 2, 3], "outline titles and levels")
-        check(outline.last?.title.count == 200, "outline titles are truncated")
+    static func testInline() {
+        let text = render("Press <kbd>Cmd</kbd>, H<sub>2</sub>O, <b onclick=x>no</b>, x <br><br> y and a<br>b")
+        check(font(text, of: "Cmd")?.isFixedPitch == true, "<kbd> is monospaced")
+        check((attribute(.baselineOffset, in: text, of: "2") as? CGFloat ?? 0) < 0, "<sub> is lowered")
+        check(text.string.contains("<b onclick=x>"), "tag with attributes is shown as text")
+        check(text.string.contains("x \u{2028}\u{2028} y") && text.string.contains("a\u{2028}b"), "<br> breaks the line, also twice")
+        let unclosed = render("<b>bold\n\nnext paragraph")
+        check(font(unclosed, of: "next").map { !$0.fontDescriptor.symbolicTraits.contains(.bold) } == true, "unclosed tag ends with its block")
+    }
+
+    static func testReaderMode(in directory: URL) {
+        let doc = URL(filePath: directory.path + "/doc.md")
+        let markdown = """
+            # Top
+
+            [site](https://example.com) [notes](notes.md) [here](#top) [bad](javascript:alert(1))
+            ![pic](images/pic.png) ![remote](https://example.com/r.png) ![bin](tool.exe)
+            """
+        let rendered = AttributedRenderer.render(markdown, documentURL: doc, options: RenderOptions(mode: .reader))!
+        let text = rendered.text
+        func linkTarget(_ needle: String) -> URL? {
+            (attribute(.link, in: text, of: needle) as? URL).flatMap(LinkPolicy.target(fromOpaqueLink:))
+        }
+        check(linkTarget("site") == URL(string: "https://example.com"), "web link decodes to its destination")
+        check(linkTarget("notes") == URL(filePath: directory.path + "/notes.md"), "local link decodes to the absolute file")
+        check(linkTarget("here")?.absoluteString == "#top", "anchor link decodes to its fragment")
+        check(attribute(.link, in: text, of: "bad") == nil, "blocked link is not a link")
+        check(rendered.images.count == 1 && rendered.images.first?.alt == "pic"
+              && rendered.images.first?.source == .local(URL(filePath: directory.path + "/images/pic.png")), "local image becomes a slot")
+        if let slot = rendered.images.first {
+            let attachment = text.attribute(.attachment, at: slot.location, effectiveRange: nil) as? NSTextAttachment
+            check(attachment != nil && attachment?.image == nil && attachment?.fileWrapper == nil, "slot is an empty attachment (nothing decoded)")
+        }
+        check(linkTarget("remote") == URL(string: "https://example.com/r.png"), "remote image placeholder links to its address")
+        check(text.string.contains("🖼 bin"), "unsupported image is a placeholder")
+    }
+
+    static func testPrintMode(in directory: URL) {
+        let doc = URL(filePath: directory.path + "/doc.md")
+        let markdown = """
+            # Top
+
+            [site](https://example.com) [mail](mailto:a@example.com) [notes](notes.md) [here](#top) [bad](javascript:alert(1))
+            ![pic](images/pic.png) ![remote](https://example.com/r.png)
+            """
+        let rendered = AttributedRenderer.render(markdown, documentURL: doc, options: RenderOptions(mode: .print))!
+        let text = rendered.text
+        check(attribute(.link, in: text, of: "site") as? URL == URL(string: "https://example.com")
+              && attribute(.link, in: text, of: "mail") as? URL == URL(string: "mailto:a@example.com"),
+              "print: web and mail links keep their real address")
+        check(attribute(.link, in: text, of: "notes") == nil && attribute(.link, in: text, of: "here") == nil
+              && attribute(.link, in: text, of: "bad") == nil, "print: local, anchor and blocked links are not links")
+        check(attribute(.foregroundColor, in: text, of: "notes") as? NSColor != attribute(.foregroundColor, in: text, of: "site") as? NSColor,
+              "print: links that don't work in a PDF don't look like links")
+        check(rendered.images.count == 1 && rendered.images.first?.alt == "pic", "print: local image becomes a slot")
+        check(attribute(.link, in: text, of: "remote") as? URL == URL(string: "https://example.com/r.png"),
+              "print: remote image placeholder links to its address")
+    }
+
+    static func testLinkWarnings() {
+        func flagged(_ markdown: String, _ needle: String) -> Bool {
+            (attribute(.toolTip, in: render(markdown, mode: .reader), of: needle) as? String ?? "").contains("goes to")
+        }
+        check(flagged("[https://bank.example/login](https://evil.example/x)", "https") && flagged("[bank.example](https://evil.example)", "bank"),
+              "link text naming another site is flagged")
+        check(!flagged("[https://example.com/a](https://example.com/b)", "https") && !flagged("[example.com](https://www.example.com)", "example")
+              && !flagged("[click here](https://evil.example)", "click"), "matching or plain link text is not flagged")
+        let long = render("[x](https://example.com/" + String(repeating: "a", count: 100_000) + ")", mode: .reader)
+        check((attribute(.toolTip, in: long, of: "x") as? String)?.count ?? .max <= 301, "tooltips are capped")
+        let headings = AttributedRenderer.render(String(repeating: "# h\n", count: 6_000), documentURL: nil, options: RenderOptions(mode: .reader))!
+        check(headings.outline.count == 5_000 && headings.anchors.count == 6_000, "the outline is capped; every heading keeps its anchor")
+    }
+
+    static func testOutline() {
+        let rendered = AttributedRenderer.render("""
+            # Hello, World!
+            # Hello, World!
+            ## Ünïcode *Title*
+            ### hello-world-1
+
+            text
+
+            # \(String(repeating: "x", count: 500))
+            """, documentURL: nil)!
+        let ids = rendered.outline.map(\.id)
+        check(Array(ids.prefix(4)) == ["hello-world", "hello-world-1", "ünïcode-title", "hello-world-1-1"], "slugs are GitHub-style and unique (got \(ids))")
+        check(rendered.outline.map(\.level) == [1, 1, 2, 3, 1], "outline levels")
+        check(rendered.outline[2].title == "Ünïcode Title", "outline title drops formatting")
+        check(rendered.outline.last?.title.count == 200, "outline titles are truncated")
+        let text = rendered.text.string as NSString
+        check(rendered.outline.allSatisfy { text.substring(from: $0.location).hasPrefix($0.title.prefix(5)) }, "outline locations point at the headings")
+        check(rendered.anchors["ünïcode-title"] == rendered.outline[2].location, "anchors map to headings")
+    }
+
+    static func testOptions() {
+        var style = ReaderStyle()
+        style.zoom = 1.5
+        style.font = .georgia
+        style.theme = .night
+        let text = AttributedRenderer.render("Body text\n\n# Head", documentURL: nil, options: RenderOptions(mode: .reader, style: style))!.text
+        check(font(text, of: "Body")?.pointSize == 24, "zoom scales the text (16 × 1.5)")
+        check(font(text, of: "Body")?.familyName == "Georgia", "font family applies")
+        check(font(text, of: "Head").map { $0.fontDescriptor.symbolicTraits.contains(.bold) && $0.familyName == "Georgia" } == true, "headings use the family, bold")
+        check((attribute(.foregroundColor, in: text, of: "Body") as? NSColor)?.usingColorSpace(.sRGB).map { abs($0.redComponent - 0xB0 / 255.0) < 0.01 } == true,
+              "night theme text colour")
+    }
+
+    static func testSource() {
+        let source = AttributedRenderer.source("# Title\r\n<script>x</script>\n\n  indented\n")
+        check(source.text.string == "# Title\r\n<script>x</script>\n\n  indented\n", "source text is the file, unchanged")
+        check(source.lineStarts == [0, 9, 28, 29], "line starts handle CRLF and blank lines (got \(source.lineStarts))")
+        check((source.text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.isFixedPitch == true, "source is monospaced")
+        check(AttributedRenderer.source("").lineStarts == [0], "empty file has one line")
     }
 
     static func testRobustness() {
+        // Table bombs: a short header declares many columns, rows have one cell.
+        func sparseTable(columns: Int, rows: Int) -> String {
+            "|" + String(repeating: " h |", count: columns) + "\n|" + String(repeating: "---|", count: columns) + "\n"
+                + String(repeating: "| x |\n", count: rows)
+        }
+        func tableCells(_ text: NSAttributedString) -> Int {
+            var cells = 0
+            text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+                if let style = value as? NSParagraphStyle, style.textBlocks.contains(where: { $0 is NSTextTableBlock }) { cells += 1 }
+            }
+            return cells
+        }
+        var tableStart = Date()
+        let bomb = render(sparseTable(columns: 1_000, rows: 1_000), mode: .reader)
+        check(Date().timeIntervalSince(tableStart) < 1 && tableCells(bomb) == 0, String(format: "1000 × 1000 table bomb (6 KB) renders as plain rows in %.2f s", Date().timeIntervalSince(tableStart)))
+        tableStart = Date()
+        let bombs = render(String(repeating: sparseTable(columns: 300, rows: 1_000) + "\n", count: 3), mode: .reader)
+        check(Date().timeIntervalSince(tableStart) < 2 && tableCells(bombs) == 0, "several wide tables stay cheap")
+        let wide = render(sparseTable(columns: 41, rows: 2), mode: .reader)
+        check(tableCells(wide) == 0 && wide.string.contains("h  │  h"), "a table over 40 columns is shown as plain rows")
+        let normal = render("| a | b | c |\n|---|---|---|\n" + String(repeating: "| 1 | 2 | 3 |\n", count: 200), mode: .reader)
+        check(tableCells(normal) == 201 * 3, "an ordinary 200-row table is still a table")
+        // Four 10-column, 900-row tables: each within budget (90k), together over it (300k).
+        let tenColumns = "|" + String(repeating: " a |", count: 10) + "\n|" + String(repeating: "---|", count: 10) + "\n"
+            + String(repeating: "|" + String(repeating: " 1 |", count: 10) + "\n", count: 900) + "\n"
+        let many = render(String(repeating: tenColumns, count: 4), mode: .reader)
+        check(tableCells(many) == 3 * 901 * 10, "the per-document table budget applies across tables (\(tableCells(many)) cells)")
+
         var start = Date()
         let quotes = render(String(repeating: "> ", count: 20_000) + "deep")
-        check(quotes.contains("deep") && Date().timeIntervalSince(start) < 5, "20k nested quotes render without crashing")
+        check(quotes.string.contains("deep") && Date().timeIntervalSince(start) < 5, "20k nested quotes render")
 
-        // Review finding: deep nesting × many runs used to take gigabytes.
         start = Date()
         let lazy = render(String(repeating: "> ", count: 5_000) + "x\n" + String(repeating: "a\n", count: 20_000))
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
-        let seconds = Date().timeIntervalSince(start)
-        check(lazy.contains("x\na\na") && seconds < 3 && usage.ru_maxrss < 1 << 30,
-              "deep nesting with many lines stays cheap (\(String(format: "%.2f", seconds)) s, peak \(usage.ru_maxrss >> 20) MB)")
+        check(lazy.length > 20_000 && Date().timeIntervalSince(start) < 3 && usage.ru_maxrss < 1 << 30,
+              "deep nesting with many lines stays cheap (\(String(format: "%.2f", Date().timeIntervalSince(start))) s, peak \(usage.ru_maxrss >> 20) MB)")
 
         var nested = ""
         for depth in 0..<500 { nested += String(repeating: "  ", count: depth) + "- item \(depth)\n" }
-        let lists = render(nested)
-        check(lists.contains("item 499"), "500 nested lists render")
-        check(lists.components(separatedBy: "<ul>").count - 1 <= 32, "nesting depth is capped")
-        check(lists.contains(/item 40\s+item 41/), "flattened blocks stay separated")
+        check((paragraphStyle(render(nested), of: "item 499")?.headIndent ?? .infinity) <= 8 * 24, "indentation is capped")
 
         var deepTask = ""
         for depth in 0..<40 { deepTask += String(repeating: "  ", count: depth) + "- level \(depth)\n" }
         deepTask += String(repeating: "  ", count: 40) + "- [x] deep task\n\nHello world paragraph\n"
-        check(render(deepTask).contains("<p>Hello world paragraph</p>"), "task state does not leak past the depth cap")
+        check(render(deepTask).string.contains("Hello world paragraph"), "task state does not leak past nesting")
 
         start = Date()
         var big = ""
@@ -250,87 +394,84 @@ struct RendererTests {
             big += "## Section \(index)\n\nSome **bold** text with a [link](https://example.com/\(index)) and `code`.\n\n"
             big += "- item\n- item\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```swift\nlet x = \(index)\n```\n\n"
         }
-        let bigHTML = render(big)
-        check(bigHTML.contains("Section 3999"),
+        let large = render(big, mode: .reader)
+        check(large.string.contains("Section 3999"),
               "large document (\(big.utf8.count / 1024) KB) renders in \(String(format: "%.2f", Date().timeIntervalSince(start))) s")
-    }
-
-    static func testPage() {
-        let style = ReaderStyle(zoom: 1.25, theme: .sepia, font: .georgia)
-        let page = MarkdownRenderer.page(body: "<p>x</p>", stylesheet: "body{}", style: style)
-        check(page.hasPrefix("<!DOCTYPE html>"), "page has doctype")
-        check(page.contains("default-src 'none'; img-src data: mdrd-image:; style-src 'nonce-"), "page has strict CSP")
-        let cspIndex = page.range(of: "Content-Security-Policy")!.lowerBound
-        let styleIndex = page.range(of: "<style")!.lowerBound
-        check(cspIndex < styleIndex, "CSP comes before any content")
-        check(page.contains(":root { zoom: 1.25; --reader-font: \"Georgia\", serif; }"), "zoom and font are applied")
-        check(page.contains("<html data-theme=\"sepia\">"), "theme is applied")
-        check(page.contains("<main id=\"\(MarkdownRenderer.contentElementID)\">"), "content element present")
-        check(MarkdownRenderer.page(body: "", stylesheet: "", style: ReaderStyle(zoom: 99)).contains("zoom: 3.00;"), "zoom is clamped")
-        for font in ReaderFont.allCases {
-            check(!font.cssFamily.contains(";") && !font.cssFamily.contains("}") && !font.cssFamily.contains("<"),
-                  "font \(font.label) is a plain font-family value")
-        }
-    }
-
-    static func testSource() {
-        let html = MarkdownRenderer.sourceHTML("# Title\r\n<script>alert(1)</script>\n\n  indented & \"quoted\"\n")
-        check(html == "<pre class=\"source\"><code><span class=\"line\"># Title</span>"
-              + "<span class=\"line\">&lt;script&gt;alert(1)&lt;/script&gt;</span><span class=\"line\"></span>"
-              + "<span class=\"line\">  indented &amp; &quot;quoted&quot;</span></code></pre>",
-              "source view escapes every line, keeps blank lines, drops the final newline")
-        check(MarkdownRenderer.sourceHTML("").contains("<span class=\"line\"></span>"), "empty file shows one empty line")
-        check(MarkdownRenderer.sourceHTML("no newline").hasSuffix("<span class=\"line\">no newline</span></code></pre>"),
-              "last line without newline is kept")
     }
 
     // MARK: Safety properties
 
-    static let allowedTags: Set<String> = [
-        "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "pre", "code", "blockquote", "hr",
-        "div", "table", "thead", "tbody", "tr", "th", "td", "a", "span", "img", "br", "em", "strong", "del",
-        "b", "i", "u", "s", "ins", "mark", "small", "sub", "sup", "kbd",
-    ]
-    static let allowedAttributes: Set<String> = ["href", "title", "class", "id", "src", "alt", "start", "loading"]
+    static func assertPreviewInert(_ text: NSAttributedString, _ name: String) {
+        var links = 0, attachments = 0
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, _ in
+            if attributes[.link] != nil { links += 1 }
+            if attributes[.attachment] != nil { attachments += 1 }
+        }
+        check(links == 0 && attachments == 0, "\(name) preview: nothing clickable, nothing loaded")
+    }
 
-    static func assertSafe(_ html: String, _ name: String) {
-        let tagPattern = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^<>]*)>/
-        let attributePattern = /\s([a-zA-Z-]+)="([^"<>]*)"/
+    static func assertReaderLinksOpaque(_ text: NSAttributedString, _ name: String) {
         var problems: [String] = []
-        var tagCount = 0
-        for match in html.matches(of: tagPattern) {
-            tagCount += 1
-            let tag = match.2.lowercased()
-            if !allowedTags.contains(tag) { problems.append("tag <\(tag)>") }
-            var rest = String(match.3)
-            for attribute in rest.matches(of: attributePattern) {
-                let attributeName = attribute.1.lowercased()
-                let value = String(attribute.2)
-                if !allowedAttributes.contains(attributeName) { problems.append("attribute \(attributeName)") }
-                if attributeName == "href", !(value.hasPrefix("#") || value.hasPrefix("mdrd-open:")) {
-                    problems.append("href \(value.prefix(60))")
-                }
-                if attributeName == "src", !(value.hasPrefix("data:image/") || value.hasPrefix("mdrd-image:")) {
-                    problems.append("src \(value.prefix(60))")
-                }
-                if attributeName == "loading", value != "lazy" { problems.append("loading \(value)") }
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            guard let value else { return }
+            guard let url = value as? URL, url.scheme == "mdrd-open", let target = LinkPolicy.target(fromOpaqueLink: url) else {
+                problems.append("non-opaque link \(value)")
+                return
             }
-            rest = rest.replacing(attributePattern, with: "")
-            for word in rest.split(whereSeparator: \.isWhitespace) {
-                problems.append("unexpected markup in <\(tag)>: \(word.prefix(40))")
+            if case .blocked = LinkPolicy.classify(target, documentDirectory: nil) { problems.append("blocked target is clickable: \(target)") }
+        }
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let attachment = value as? NSTextAttachment, attachment.image != nil || attachment.fileWrapper != nil {
+                problems.append("attachment with content")
             }
         }
-        let rawAngles = html.filter { $0 == "<" }.count
-        if rawAngles != tagCount { problems.append("\(rawAngles - tagCount) unmatched '<'") }
-        check(problems.isEmpty, "\(name): output contains only allow-listed markup" + (problems.isEmpty ? "" : " — \(problems.prefix(8))"))
+        check(problems.isEmpty, "\(name) reader: links are opaque and allowed, attachments empty" + (problems.isEmpty ? "" : " — \(problems.prefix(5))"))
+    }
+
+    static func assertPrintLinksExternal(_ text: NSAttributedString, _ name: String) {
+        var problems: [String] = []
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            guard let value else { return }
+            guard let url = value as? URL, case .external = LinkPolicy.classify(url, documentDirectory: nil) else {
+                problems.append("\(value)")
+                return
+            }
+        }
+        check(problems.isEmpty, "\(name) print: only web and mail links" + (problems.isEmpty ? "" : " — \(problems.prefix(5))"))
     }
 
     // MARK: Helpers
 
-    static func directoryURL(_ document: URL) -> URL { document.deletingLastPathComponent() }
+    static func render(_ markdown: String, at url: URL? = nil, mode: RenderOptions.Mode = .preview) -> NSAttributedString {
+        AttributedRenderer.render(markdown, documentURL: url, options: RenderOptions(mode: mode))?.text ?? NSAttributedString()
+    }
 
-    static func render(_ markdown: String, at url: URL? = nil) -> String {
-        MarkdownRenderer.render(markdown, documentURL: url)?.bodyHTML ?? "<cancelled>"
+    static func attribute(_ key: NSAttributedString.Key, in text: NSAttributedString, of needle: String) -> Any? {
+        let found = (text.string as NSString).range(of: needle)
+        return found.location == NSNotFound ? nil : text.attribute(key, at: found.location, effectiveRange: nil)
+    }
+
+    static func font(_ text: NSAttributedString, of needle: String) -> NSFont? {
+        attribute(.font, in: text, of: needle) as? NSFont
+    }
+
+    static func paragraphStyle(_ text: NSAttributedString, of needle: String) -> NSParagraphStyle? {
+        attribute(.paragraphStyle, in: text, of: needle) as? NSParagraphStyle
+    }
+
+    static func toolTips(_ text: NSAttributedString) -> [String] {
+        var tips: [String] = []
+        text.enumerateAttribute(.toolTip, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let tip = value as? String { tips.append(tip) }
+        }
+        return tips
+    }
+
+    /// The path as `realpath` resolves it (/var → /private/var), like ImagePolicy.
+    static func realPath(_ url: URL) -> String {
+        guard let resolved = realpath(url.path(percentEncoded: false), nil) else { return url.path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     static func check(_ condition: Bool, _ name: String) {

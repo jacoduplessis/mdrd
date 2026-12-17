@@ -13,7 +13,8 @@ enum Preferences {
     static let zoomStep = 0.1
 
     static func clampedZoom(_ value: Double) -> Double {
-        min(max(value, zoomRange.lowerBound), zoomRange.upperBound)
+        guard value.isFinite else { return defaultZoom }
+        return min(max(value, zoomRange.lowerBound), zoomRange.upperBound)
     }
 
     static func stepZoom(by steps: Double) {
@@ -75,17 +76,6 @@ enum ReaderFont: String, CaseIterable, Identifiable, Sendable {
         case .seravek: "Seravek"
         case .timesNewRoman: "Times New Roman"
         case .newYork, .sanFrancisco: nil
-        }
-    }
-
-    /// CSS `font-family` value. Built only from the constants above, never
-    /// from document content.
-    var cssFamily: String {
-        switch self {
-        case .sanFrancisco: "-apple-system, BlinkMacSystemFont, sans-serif"
-        case .newYork: "ui-serif, serif"
-        case .seravek: "\"Seravek\", sans-serif"
-        default: "\"\(familyName ?? "")\", serif"
         }
     }
 

@@ -126,17 +126,8 @@ private struct FontRow: View {
 }
 
 extension ReaderTheme {
-    /// The page background, also used behind the web view so overscroll and
-    /// loading match the theme.
-    var background: Color {
-        switch self {
-        case .auto: Color(nsColor: .textBackgroundColor)
-        case .white: Color(red: 1, green: 1, blue: 1)
-        case .sepia: Color(red: 248 / 255, green: 241 / 255, blue: 227 / 255)
-        case .gray: Color(red: 74 / 255, green: 74 / 255, blue: 77 / 255)
-        case .night: Color(red: 18 / 255, green: 18 / 255, blue: 18 / 255)
-        }
-    }
+    /// The page background, for the swatches.
+    var background: Color { Color(nsColor: Palette(self).background) }
 }
 
 extension ReaderFont {

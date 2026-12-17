@@ -56,6 +56,10 @@ Inline: <span onmouseover="alert(1)">hover me</span>, <a href="javascript:alert(
 ![SVG containing a script (renders, script never runs)](images/script.svg)
 ![data: HTML](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)
 ![javascript image](javascript:alert(1))
+![text file disguised with an encoded NUL](showcase.md%00.png)
+![image from outside this folder](/System/Library/Desktop%20Pictures/Solid%20Colors/Black.png)
+[Markdown link with an encoded NUL](showcase.md%00.md)
+[https://your-bank.example/login](https://evil.example/phish) (link text names another site)
 
 [![badge inside a link](https://example.com/badge.svg)](https://example.com/ci)
 
@@ -72,3 +76,60 @@ Inline: `<script>alert("inside a code span")</script>`
 | <script>x</script> | header |
 |---|---|
 | [js](javascript:alert(1)) | ![px](https://example.com/p.gif) |
+
+## Table bomb
+
+A few hundred bytes declaring a 300-column table; shown as plain rows.
+
+| h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
+| x |
