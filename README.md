@@ -18,6 +18,8 @@ network access.
   `notes.pdf`, with images, tables and task lists (see below).
 - **Quick Look preview** (space bar in Finder, column view, Spotlight): the same
   renderer in a sandboxed extension with no network access.
+- **Sublime Text plugin**: preview the file you are editing (⌘⇧M), or
+  right-click Markdown files in the sidebar.
 
 ## Build and install
 
@@ -27,9 +29,11 @@ Requires macOS 26.4+ and Xcode (for `swiftc`).
 git clone https://github.com/jacoduplessis/mdrd.git
 cd mdrd
 ./build.sh            # build build/Markdown Reader.app
-./build.sh test       # renderer/security, headless reader, printing/PDF and Quick Look tests
+./build.sh test       # renderer/security, headless reader, printing/PDF, Quick Look
+                      # and Sublime Text plugin tests
 ./build.sh install    # test, build, install to ~/Applications, make default for .md,
-                      # register the Quick Look preview
+                      # register the Quick Look preview, install the Sublime Text plugin
+./build.sh sublime    # install only the Sublime Text plugin
 ```
 
 The first `install` asks macOS to make the app the default for Markdown files;
@@ -65,6 +69,23 @@ EOF
 chmod +x ~/.local/bin/md2pdf
 md2pdf notes.md
 ```
+
+## Sublime Text
+
+`install` also installs a small Sublime Text plugin (when Sublime Text is
+present) that opens Markdown files in the reader:
+
+- In a Markdown file: ⌘⇧M, the Command Palette ("Markdown Reader: Open
+  Preview") or the context menu.
+- In the sidebar: right-click one or more Markdown files, "Open in Markdown
+  Reader".
+
+The preview is the app's own window, so it updates whenever you save (unsaved
+changes show after the next save) and keeps your place. Put the two windows
+side by side. "Preferences: Markdown Reader Settings" has `app_path` (if the
+app is installed elsewhere) and `keep_focus` (open the preview behind Sublime
+Text). The plugin only asks macOS to open the file in the app; it never reads
+or sends its contents.
 
 ## How it works
 
@@ -109,8 +130,9 @@ reloads.
 | `Sources/MarkdownFile.swift` | Read-only document type |
 | `Sources/FileWatcher.swift` | Live reload (follows atomic saves) |
 | `QuickLook/` | Quick Look extension: view controller, `Info.plist`, entitlements |
+| `Sublime/` | Sublime Text plugin (installed as the package "Markdown Reader") |
 | `Tools/` | Icon generator, default-app helper (used by `build.sh`) |
-| `Tests/` | Renderer/security, headless reader (including printing and `--pdf`) and Quick Look tests; fixtures (`hostile.md`, `showcase.md`) |
+| `Tests/` | Renderer/security, headless reader (including printing and `--pdf`), Quick Look and Sublime Text plugin tests; fixtures (`hostile.md`, `showcase.md`) |
 
 ## Security model
 

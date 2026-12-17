@@ -1,0 +1,8 @@
+{
+    // Where Markdown Reader is installed.
+    "app_path": "~/Applications/Markdown Reader.app",
+
+    // false: the preview window comes to the front.
+    // true: it opens behind Sublime Text, which keeps the focus.
+    "keep_focus": false,
+}

@@ -1,0 +1,4 @@
+[
+    { "caption": "-" },
+    { "caption": "Open in Markdown Reader", "command": "open_paths_in_markdown_reader", "args": { "paths": [] } },
+]

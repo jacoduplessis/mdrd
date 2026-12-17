@@ -2,9 +2,12 @@
 # Builds Markdown Reader with swiftc. No Xcode project, no dependencies.
 #
 #   ./build.sh            build build/Markdown Reader.app (with its Quick Look extension)
-#   ./build.sh test       run the renderer, security, reader and Quick Look tests
+#   ./build.sh test       run the renderer, security, reader, Quick Look and
+#                         Sublime Text plugin tests
 #   ./build.sh install    test, build, copy to ~/Applications, make it the default
-#                         app for .md files and enable its Quick Look preview
+#                         app for .md files, enable its Quick Look preview and,
+#                         if Sublime Text is installed, install its plugin
+#   ./build.sh sublime    install only the Sublime Text plugin
 #   ./build.sh clean      remove build/
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,6 +20,7 @@ MIN_MACOS="26.4"
 BUILD="build"
 APP="$BUILD/$APP_NAME.app"
 INSTALL_DIR="$HOME/Applications"
+SUBLIME_PACKAGES="$HOME/Library/Application Support/Sublime Text/Packages"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 SWIFTC=(xcrun swiftc -target "$(uname -m)-apple-macos$MIN_MACOS" -swift-version 6 -O)
 # Sources shared by the app and the Quick Look extension (Foundation/AppKit only).
@@ -85,6 +89,22 @@ run_tests() {
     step "Running Quick Look preview tests"
     "${SWIFTC[@]}" -parse-as-library -o "$BUILD/quicklook-tests" "${QL_SOURCES[@]}" Tests/QuickLookTests.swift
     "$BUILD/quicklook-tests" Tests/fixtures
+    step "Running Sublime Text plugin tests"
+    python3 -I Tests/SublimePluginTests.py Sublime/markdown_reader.py
+}
+
+# The Sublime Text plugin (Sublime/), as the package "Markdown Reader".
+# Sublime Text picks up the change without a restart.
+install_sublime() {
+    if [[ ! -d "$SUBLIME_PACKAGES" ]]; then
+        echo "Sublime Text not found; skipping its plugin"
+        return
+    fi
+    local target="$SUBLIME_PACKAGES/Markdown Reader"
+    step "Installing the Sublime Text plugin"
+    rm -rf "$target"
+    ditto Sublime "$target"
+    echo "Installed $target"
 }
 
 install_app() {
@@ -113,7 +133,8 @@ install_app() {
 case "${1:-build}" in
     build) build_app ;;
     test) run_tests ;;
-    install) run_tests && build_app && install_app ;;
+    install) run_tests && build_app && install_app && install_sublime ;;
+    sublime) install_sublime ;;
     clean) rm -rf "$BUILD" ;;
-    *) echo "usage: $0 [build|test|install|clean]" >&2; exit 2 ;;
+    *) echo "usage: $0 [build|test|install|sublime|clean]" >&2; exit 2 ;;
 esac

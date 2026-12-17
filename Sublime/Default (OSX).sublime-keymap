@@ -1,0 +1,8 @@
+[
+    // ⌘⇧M in Markdown files: open (or bring forward) the preview in Markdown Reader.
+    {
+        "keys": ["super+shift+m"],
+        "command": "open_in_markdown_reader",
+        "context": [{ "key": "selector", "operator": "equal", "operand": "text.html.markdown" }]
+    },
+]

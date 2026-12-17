@@ -1,0 +1,11 @@
+[
+    { "caption": "Markdown Reader: Open Preview", "command": "open_in_markdown_reader" },
+    {
+        "caption": "Preferences: Markdown Reader Settings",
+        "command": "edit_settings",
+        "args": {
+            "base_file": "${packages}/Markdown Reader/Markdown Reader.sublime-settings",
+            "default": "{\n\t$0\n}\n"
+        }
+    },
+]
