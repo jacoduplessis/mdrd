@@ -133,6 +133,10 @@ private struct Typography {
 
     var body: NSFont { family.font(size: size) }
     static let codeScale: CGFloat = 0.87
+
+    /// Vertical space in proportion to the text size, so that it scales with
+    /// zoom: `space(1)` (the gap between paragraphs) is 16 pt at the default size.
+    func space(_ ems: CGFloat) -> CGFloat { (size * ems).rounded() }
     var code: NSFont { .monospacedSystemFont(ofSize: size * Self.codeScale, weight: .regular) }
 
     func heading(_ level: Int) -> NSFont {
@@ -358,8 +362,8 @@ private struct AttributedWriter {
         case .table(let columns):
             let table = NSTextTable()
             table.setValue(100, type: .percentageValueType, for: .width)
-            table.setWidth(4, type: .absoluteValueType, for: .margin, edge: .minY)
-            table.setWidth(14, type: .absoluteValueType, for: .margin, edge: .maxY)
+            table.setWidth(type.space(0.25), type: .absoluteValueType, for: .margin, edge: .minY)
+            table.setWidth(type.space(1), type: .absoluteValueType, for: .margin, edge: .maxY)
             table.numberOfColumns = max(columns.count, 1)
             table.collapsesBorders = true
             table.hidesEmptyCells = false
@@ -382,12 +386,16 @@ private struct AttributedWriter {
         case .table:
             tables[block.identity] = nil
             spaceAfterTable = true
-        case .blockQuote, .codeBlock:
+        case .blockQuote:
+            textBlocks[block.identity] = nil
+            // The quote's bottom margin is the gap after it; the bar ends with the text.
+            setSpacingAfterCurrentParagraph(0, onlyIncrease: false)
+        case .codeBlock:
             textBlocks[block.identity] = nil
         case .orderedList, .unorderedList:
             // Space after a top-level list, before whatever follows (items and
             // nested lists are tight).
-            if !stack.contains(where: \.isList) { setSpacingAfterCurrentParagraph(10) }
+            if !stack.contains(where: \.isList) { setSpacingAfterCurrentParagraph(type.space(1)) }
         default:
             break
         }
@@ -439,8 +447,9 @@ private struct AttributedWriter {
         stack.removeLast()
     }
 
-    private mutating func setSpacingAfterCurrentParagraph(_ spacing: CGFloat) {
-        guard let current = paragraph[.paragraphStyle] as? NSParagraphStyle, current.paragraphSpacing < spacing,
+    private mutating func setSpacingAfterCurrentParagraph(_ spacing: CGFloat, onlyIncrease: Bool = true) {
+        guard let current = paragraph[.paragraphStyle] as? NSParagraphStyle,
+              onlyIncrease ? current.paragraphSpacing < spacing : current.paragraphSpacing != spacing,
               let style = current.mutableCopy() as? NSMutableParagraphStyle
         else { return }
         style.paragraphSpacing = spacing
@@ -461,7 +470,7 @@ private struct AttributedWriter {
         var listDepth = 0
         var quoteDepth = 0
         var spacingBefore: CGFloat = 0
-        var spacingAfter: CGFloat = 10
+        var spacingAfter = type.space(1)
         var alignment = NSTextAlignment.natural
         var isBreak = false
         var headingLevel: Int?
@@ -474,7 +483,7 @@ private struct AttributedWriter {
                 if quoteDepth <= Self.maxBoxedLevels { blocks.append(quoteBlock(block.identity)) }
             case .listItem:
                 listDepth += 1
-                spacingAfter = 4
+                spacingAfter = type.space(0.25)
             case .codeBlock:
                 font = type.code
                 spacingAfter = 0
@@ -482,8 +491,8 @@ private struct AttributedWriter {
             case .header(let level):
                 font = type.heading(level)
                 color = level == 6 ? palette.secondary : palette.text
-                spacingBefore = level <= 2 ? 16 : 10
-                spacingAfter = 6
+                spacingBefore = level <= 2 ? type.space(1) : type.space(0.625)
+                spacingAfter = type.space(0.375)
                 headingLevel = min(max(level, 1), 6)
             case .tableHeaderRow:
                 font = Typography.adding(.bold, to: font)
@@ -512,8 +521,8 @@ private struct AttributedWriter {
             rule.setValue(100, type: .percentageValueType, for: .width)
             rule.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
             rule.setBorderColor(palette.separator, for: .maxY)
-            rule.setWidth(8, type: .absoluteValueType, for: .margin, edge: .minY)
-            rule.setWidth(14, type: .absoluteValueType, for: .margin, edge: .maxY)
+            rule.setWidth(type.space(0.125), type: .absoluteValueType, for: .margin, edge: .minY)
+            rule.setWidth(type.space(1.25), type: .absoluteValueType, for: .margin, edge: .maxY)
             blocks.append(rule)
             font = NSFont.systemFont(ofSize: 2)
         }
@@ -521,9 +530,9 @@ private struct AttributedWriter {
         if spaceAfterTable {
             spaceAfterTable = false
             if let outer = blocks.first, !(outer is NSTextTableBlock) {
-                outer.setWidth(max(outer.width(for: .margin, edge: .minY), 14), type: .absoluteValueType, for: .margin, edge: .minY)
+                outer.setWidth(max(outer.width(for: .margin, edge: .minY), type.space(1)), type: .absoluteValueType, for: .margin, edge: .minY)
             } else if blocks.isEmpty {
-                spacingBefore = max(spacingBefore, 12)
+                spacingBefore = max(spacingBefore, type.space(1))
             }
         }
 
@@ -582,8 +591,8 @@ private struct AttributedWriter {
         block.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
         block.setBorderColor(palette.separator, for: .minX)
         block.setWidth(12, type: .absoluteValueType, for: .padding, edge: .minX)
-        block.setWidth(4, type: .absoluteValueType, for: .margin, edge: .minY)
-        block.setWidth(10, type: .absoluteValueType, for: .margin, edge: .maxY)
+        block.setWidth(type.space(0.25), type: .absoluteValueType, for: .margin, edge: .minY)
+        block.setWidth(type.space(1), type: .absoluteValueType, for: .margin, edge: .maxY)
         textBlocks[identity] = block
         return block
     }
@@ -594,8 +603,8 @@ private struct AttributedWriter {
         block.setValue(100, type: .percentageValueType, for: .width)
         block.fill = palette.fill
         block.setWidth(10, type: .absoluteValueType, for: .padding)
-        block.setWidth(4, type: .absoluteValueType, for: .margin, edge: .minY)
-        block.setWidth(12, type: .absoluteValueType, for: .margin, edge: .maxY)
+        block.setWidth(type.space(0.25), type: .absoluteValueType, for: .margin, edge: .minY)
+        block.setWidth(type.space(1), type: .absoluteValueType, for: .margin, edge: .maxY)
         textBlocks[identity] = block
         return block
     }

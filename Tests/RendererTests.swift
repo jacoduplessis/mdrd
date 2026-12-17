@@ -35,6 +35,7 @@ struct RendererTests {
         testPrintMode(in: scratch)
         testLinkWarnings()
         testOutline()
+        testSpacing()
         testOptions()
         testSource()
         testRobustness()
@@ -193,7 +194,8 @@ struct RendererTests {
         check(orderedTask.contains("1.\t☐ task") && orderedTask.contains("2.\t☑ done") && !orderedTask.contains("[ ]"),
               "a numbered task keeps its number and its box")
         check(string.contains("5.\tfive") && string.contains("6.\tsix"), "ordered list keeps its numbers")
-        check(paragraphStyle(text, of: "open")?.paragraphSpacing == 4 && paragraphStyle(text, of: "code span")?.paragraphSpacing == 10,
+        // The preview's text is 15 pt: a paragraph gap of 15, list items a quarter of that.
+        check(paragraphStyle(text, of: "open")?.paragraphSpacing == 4 && paragraphStyle(text, of: "code span")?.paragraphSpacing == 15,
               "space after a list, tight items within it")
         check(attribute(.foregroundColor, in: text, of: "quoted") as? NSColor == .secondaryLabelColor, "quote is muted")
         check(paragraphStyle(text, of: "quoted")?.textBlocks.isEmpty == false, "quote has a bar")
@@ -345,6 +347,21 @@ struct RendererTests {
         let text = rendered.text.string as NSString
         check(rendered.outline.allSatisfy { text.substring(from: $0.location).hasPrefix($0.title.prefix(5)) }, "outline locations point at the headings")
         check(rendered.anchors["ünïcode-title"] == rendered.outline[2].location, "anchors map to headings")
+    }
+
+    static func testSpacing() {
+        func spacing(_ markdown: String, zoom: Double, of needle: String) -> CGFloat? {
+            let text = AttributedRenderer.render(markdown, documentURL: nil, options: RenderOptions(mode: .reader, style: ReaderStyle(zoom: zoom)))!.text
+            return paragraphStyle(text, of: needle)?.paragraphSpacing
+        }
+        let prose = "First paragraph.\n\nSecond paragraph."
+        check(spacing(prose, zoom: 1, of: "First") == 16, "paragraphs are one text size apart (16 pt at the default size)")
+        check(spacing(prose, zoom: 1.5, of: "First") == 24 && spacing(prose, zoom: 0.75, of: "First") == 12, "the gap scales with zoom")
+        let quote = AttributedRenderer.render("> One.\n>\n> Two.\n\nAfter.", documentURL: nil,
+                                              options: RenderOptions(mode: .reader, style: ReaderStyle()))!.text
+        let quoteBlock = paragraphStyle(quote, of: "Two")?.textBlocks.first
+        check(paragraphStyle(quote, of: "One")?.paragraphSpacing == 16 && paragraphStyle(quote, of: "Two")?.paragraphSpacing == 0
+              && quoteBlock?.width(for: .margin, edge: .maxY) == 16, "a quote's bar ends with its text; its margin is the gap after it")
     }
 
     static func testOptions() {
